@@ -97,7 +97,6 @@ def check_condition_df(
     df: pd.DataFrame,
     model: Model | None = None,
     observable_df: pd.DataFrame | None = None,
-    mapping_df: pd.DataFrame | None = None,
 ) -> None:
     """Run sanity checks on PEtab condition table
 
@@ -105,7 +104,6 @@ def check_condition_df(
         df: PEtab condition DataFrame
         model: Model for additional checking of parameter IDs
         observable_df: PEtab observables DataFrame
-        mapping_df: PEtab mapping DataFrame
 
     Raises:
         AssertionError: in case of problems
@@ -142,11 +140,8 @@ def check_condition_df(
                 petab.get_output_parameters(
                     model=model,
                     observable_df=observable_df,
-                    mapping_df=mapping_df,
                 )
             )
-        if mapping_df is not None:
-            allowed_cols |= set(mapping_df.index.values)
         for column_name in df.columns:
             if (
                 column_name != CONDITION_NAME
@@ -218,7 +213,6 @@ def check_parameter_df(
     observable_df: pd.DataFrame | None = None,
     measurement_df: pd.DataFrame | None = None,
     condition_df: pd.DataFrame | None = None,
-    mapping_df: pd.DataFrame | None = None,
 ) -> None:
     """Run sanity checks on PEtab parameter table
 
@@ -228,7 +222,6 @@ def check_parameter_df(
         observable_df: PEtab observable table for additional checks
         measurement_df: PEtab measurement table for additional checks
         condition_df: PEtab condition table for additional checks
-        mapping_df: PEtab mapping table for additional checks
 
     Raises:
         AssertionError: in case of problems
@@ -283,7 +276,7 @@ def check_parameter_df(
 
     if model and measurement_df is not None and condition_df is not None:
         assert_all_parameters_present_in_parameter_df(
-            df, model, observable_df, measurement_df, condition_df, mapping_df
+            df, model, observable_df, measurement_df, condition_df
         )
 
 
@@ -370,7 +363,6 @@ def assert_placeholders_only_used_in_own_observable(
         return
     model = problem.model
     condition_df = problem.condition_df
-    mapping_df = problem.mapping_df
     measurement_df = problem.measurement_df
 
     def symbols(expression) -> set[str]:
@@ -411,10 +403,6 @@ def assert_placeholders_only_used_in_own_observable(
             for value in condition_df[column].unique():
                 for symbol in symbols(value):
                     uses[symbol].append(("used in the condition table", None))
-
-    if mapping_df is not None:
-        for petab_id in mapping_df.index:
-            uses[petab_id].append(("mapping table petabEntityId", None))
 
     if measurement_df is not None:
         for column in (OBSERVABLE_PARAMETERS, NOISE_PARAMETERS):
@@ -457,7 +445,6 @@ def assert_all_parameters_present_in_parameter_df(
     observable_df: pd.DataFrame,
     measurement_df: pd.DataFrame,
     condition_df: pd.DataFrame,
-    mapping_df: pd.DataFrame = None,
 ) -> None:
     """Ensure all required parameters are contained in the parameter table
     with no additional ones
@@ -468,7 +455,6 @@ def assert_all_parameters_present_in_parameter_df(
         observable_df: PEtab observable table
         measurement_df: PEtab measurement table
         condition_df: PEtab condition table
-        mapping_df: PEtab mapping table for additional checks
 
     Raises:
         AssertionError: in case of problems
@@ -478,7 +464,6 @@ def assert_all_parameters_present_in_parameter_df(
         condition_df=condition_df,
         observable_df=observable_df,
         measurement_df=measurement_df,
-        mapping_df=mapping_df,
     )
 
     allowed = parameters.get_valid_parameters_for_parameter_table(
@@ -486,33 +471,11 @@ def assert_all_parameters_present_in_parameter_df(
         condition_df=condition_df,
         observable_df=observable_df,
         measurement_df=measurement_df,
-        mapping_df=mapping_df,
     )
 
     actual = set(parameter_df.index)
     missing = required - actual
     extraneous = actual - allowed
-
-    # missing parameters might be present under a different name based on
-    # the mapping table
-    if missing and mapping_df is not None:
-        model_to_petab_mapping = {}
-        for map_from, map_to in zip(
-            mapping_df.index.values, mapping_df[MODEL_ENTITY_ID], strict=True
-        ):
-            if map_to in model_to_petab_mapping:
-                model_to_petab_mapping[map_to].append(map_from)
-            else:
-                model_to_petab_mapping[map_to] = [map_from]
-        missing = {
-            missing_id
-            for missing_id in missing
-            if missing_id not in model_to_petab_mapping
-            or all(
-                mapping_parameter not in actual
-                for mapping_parameter in model_to_petab_mapping[missing_id]
-            )
-        }
 
     if missing:
         raise AssertionError(
@@ -1026,13 +989,6 @@ def lint_problem(problem: "petab.Problem") -> bool:
     # pylint: disable=too-many-statements
     errors_occurred = False
 
-    if problem.extensions_config:
-        logger.warning(
-            "Validation of PEtab extensions is not yet implemented, "
-            "but the given problem uses the following extensions: "
-            f"{'', ''.join(problem.extensions_config.keys())}"
-        )
-
     # Run checks on individual files
     if problem.model is not None:
         logger.info("Checking model...")
@@ -1047,7 +1003,6 @@ def lint_problem(problem: "petab.Problem") -> bool:
                 problem.condition_df,
                 model=problem.model,
                 observable_df=problem.observable_df,
-                mapping_df=problem.mapping_df,
             )
         except AssertionError as e:
             logger.error(e)
@@ -1101,7 +1056,6 @@ def lint_problem(problem: "petab.Problem") -> bool:
                 problem.observable_df,
                 problem.measurement_df,
                 problem.condition_df,
-                problem.mapping_df,
             )
         except AssertionError as e:
             logger.error(e)
@@ -1119,7 +1073,6 @@ def lint_problem(problem: "petab.Problem") -> bool:
                 problem.model,
                 problem.condition_df,
                 problem.parameter_df,
-                problem.mapping_df,
             )
         except AssertionError as e:
             logger.error(e)
@@ -1155,7 +1108,6 @@ def assert_model_parameters_in_condition_or_parameter_table(
     model: Model,
     condition_df: pd.DataFrame,
     parameter_df: pd.DataFrame,
-    mapping_df: pd.DataFrame = None,
     observable_df: pd.DataFrame = None,
     measurement_df: pd.DataFrame = None,
 ) -> None:
@@ -1167,7 +1119,6 @@ def assert_model_parameters_in_condition_or_parameter_table(
         parameter_df: PEtab parameter DataFrame
         model: PEtab model
         condition_df: PEtab condition table
-        mapping_df: PEtab mapping table
         observable_df: PEtab observable table
         measurement_df: PEtab measurement table
 
@@ -1175,22 +1126,6 @@ def assert_model_parameters_in_condition_or_parameter_table(
         AssertionError: in case of problems
     """
     allowed_in_condition_cols = set(model.get_valid_ids_for_condition_table())
-    if mapping_df is not None:
-        allowed_in_condition_cols |= {
-            from_id
-            for from_id, to_id in zip(
-                mapping_df.index.values,
-                mapping_df[MODEL_ENTITY_ID],
-                strict=True,
-            )
-            if not pd.isna(to_id)
-            and (
-                # mapping table entities mapping to already allowed parameters
-                to_id in allowed_in_condition_cols
-                # mapping table entities mapping to species
-                or model.is_state_variable(to_id)
-            )
-        }
 
     allowed_in_parameter_table = (
         parameters.get_valid_parameters_for_parameter_table(
@@ -1198,7 +1133,6 @@ def assert_model_parameters_in_condition_or_parameter_table(
             condition_df=condition_df,
             observable_df=observable_df,
             measurement_df=measurement_df,
-            mapping_df=mapping_df,
         )
     )
 
