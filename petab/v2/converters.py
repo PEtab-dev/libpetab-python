@@ -86,10 +86,13 @@ class ExperimentsToSbmlConverter:
     has any changes encoded in the model), and the changes that set
     *condition parameters*.
 
-    A condition parameter is a constant (``constant="true"``) SBML parameter
-    without an initial assignment, that is neither in the parameter table
-    nor in the mapping table, nor an observable or noise placeholder, and
-    that is changed only in the first period of an experiment, and only to
+    A condition parameter is an SBML parameter that nothing in the model
+    changes, i.e., that is either constant (``constant="true"``), or not
+    the target of any rule or event assignment and not referenced by any
+    algebraic rule. It must not have an initial assignment, must neither be
+    in the parameter table nor in the mapping table, nor be an observable or
+    noise placeholder, and must be changed only in the first period of an
+    experiment (the pre-equilibration period, if there is one), and only to
     numbers.
     Its value is constant per experiment, like a column of a PEtab v1
     condition table, so its changes are kept as conditions of the first
@@ -109,8 +112,8 @@ class ExperimentsToSbmlConverter:
     number only if that compartment is constant, has a size, has no initial
     assignment and is not changed by any condition.
 
-    Changes of non-constant parameters and species are always encoded in the
-    model.
+    Changes of other parameters, of non-constant species, and of
+    compartments are always encoded in the model.
     """
 
     #: Prefix of the parameters that hold the initial value of a species
@@ -399,6 +402,25 @@ class ExperimentsToSbmlConverter:
                 )
             }
 
+        # Non-constant parameters qualify if nothing in the model changes
+        #  them: no rule or event assignment, and no algebraic rule, which
+        #  may determine any non-constant entity it refers to.
+        assigned = {
+            rule.getVariable()
+            for rule in model.getListOfRules()
+            if not rule.isAlgebraic()
+        } | {
+            event_assignment.getVariable()
+            for event in model.getListOfEvents()
+            for event_assignment in event.getListOfEventAssignments()
+        }
+        for rule in model.getListOfRules():
+            if rule.isAlgebraic():
+                assigned |= {
+                    str(symbol)
+                    for symbol in sbml_math_to_sympy(rule).free_symbols
+                }
+
         candidates = {
             element.getId()
             for element in (
@@ -406,7 +428,12 @@ class ExperimentsToSbmlConverter:
                 *model.getListOfSpecies(),
             )
             if element.getConstant()
-        } - (initially_assigned | used_by_problem)
+        } | {
+            parameter.getId()
+            for parameter in model.getListOfParameters()
+            if parameter.getId() not in assigned
+        }
+        candidates -= initially_assigned | used_by_problem
 
         targets = set()
         for experiment in problem.experiments:
