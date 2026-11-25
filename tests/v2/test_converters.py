@@ -1,5 +1,6 @@
 from math import inf
 
+import libsbml
 import pandas as pd
 import pytest
 import sympy as sp
@@ -215,13 +216,15 @@ def test_condition_parameters_stay_in_conditions():
         "later_period",
         "expression",
         "initial_assignment",
-        "not_constant",
+        "rate_rule",
+        "event_assignment",
+        "algebraic_rule",
     ],
 )
 def test_condition_parameters_encoded_otherwise(case):
     """A parameter change that is not constant per experiment, or a parameter
-    that something else assigns or that is not constant, is still encoded in
-    the model."""
+    that something else in the model assigns, is still encoded in the
+    model."""
     ant_model = """
     species A = 1
     k = 3
@@ -230,10 +233,21 @@ def test_condition_parameters_encoded_otherwise(case):
     """
     if case == "initial_assignment":
         ant_model += "k = 2 * p\n"
-    elif case == "not_constant":
-        ant_model += "var k\n"
+    elif case == "rate_rule":
+        ant_model += "k' = p\n"
+    elif case == "event_assignment":
+        ant_model += "E1: at time > 1: k = 5\n"
     problem = Problem()
     problem.model = SbmlModel.from_antimony(ant_model)
+    if case == "event_assignment":
+        event = problem.model.sbml_model.getEvent("E1")
+        event.setUseValuesFromTriggerTime(False)
+    elif case == "algebraic_rule":
+        # k is determined by the algebraic rule `0 = k + A - 4`
+        sbml_model = problem.model.sbml_model
+        sbml_model.getParameter("k").setConstant(False)
+        rule = sbml_model.createAlgebraicRule()
+        rule.setMath(libsbml.parseL3Formula("k + A - 4"))
     problem.add_condition("c0", k="2 * p" if case == "expression" else 1)
     if case == "later_period":
         problem.add_condition("c1", k=2)
@@ -250,9 +264,37 @@ def test_condition_parameters_encoded_otherwise(case):
     assert _kept_changes(converted)["e0"] == [
         {"_petab_experiment_indicator_e0": 1.0}
     ]
-    assert sbml_model.getNumEvents() == int(case == "later_period")
+    assert sbml_model.getNumEvents() == int(case == "later_period") + int(
+        case == "event_assignment"
+    )
     # no condition sets A: it stays as it is
     assert sbml_model.getInitialAssignmentBySymbol("A") is None
+
+
+def test_condition_parameters_not_constant():
+    """A non-constant parameter that nothing in the model changes is a
+    condition parameter."""
+    ant_model = """
+    species A = 1
+    var k = 3
+    p = 2
+    R1: A -> ; k * A
+    # p is changed by a rule, but that doesn't affect k
+    p' = k
+    """
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony(ant_model)
+    assert problem.model.sbml_model.getParameter("k").getConstant() is False
+    problem.add_condition("c0", k=1)
+    problem.add_experiment("e0", 0, "c0")
+
+    converted = ExperimentsToSbmlConverter(problem).convert()
+    assert converted.validate().has_errors() is False
+    sbml_model = converted.model.sbml_model
+
+    assert sbml_model.getInitialAssignmentBySymbol("k") is None
+    assert sbml_model.getNumEvents() == 0
+    assert _kept_changes(converted)["e0"] == [{"k": 1.0}]
 
 
 @pytest.mark.parametrize(
