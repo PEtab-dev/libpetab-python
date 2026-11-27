@@ -77,6 +77,16 @@ def get_optimization_to_simulation_parameter_mapping(
     by the environment variable with the name of
     :py:data:`petab.ENV_NUM_THREADS`.
 
+    A parameter table entry for a model parameter that is the target of an
+    initial assignment replaces that initial assignment, i.e., the parameter
+    is mapped to the parameter table entry. The same applies to
+    expression-valued parameters of other model types. Model parameters with
+    non-numeric initial assignments that are not listed in the parameter
+    table are not included in the mapping; their initial assignments apply.
+    An initial assignment is numeric if it evaluates to a number after
+    symbolic simplification (e.g., ``2 * 3``, but also ``k - k``; not
+    ``k + 1``).
+
     Parameters:
         condition_df, measurement_df, parameter_df, observable_df:
             The dataframes in the PEtab format.
@@ -145,7 +155,9 @@ def get_optimization_to_simulation_parameter_mapping(
             measurement_df
         )
 
-    simulation_parameters = dict(model.get_free_parameter_ids_with_values())
+    simulation_parameters = _get_model_parameters_for_mapping(
+        model, parameter_df
+    )
     # Add output parameters that are not already defined in the model
     if observable_df is not None:
         output_parameters = observables.get_output_parameters(
@@ -272,7 +284,7 @@ def _map_condition(packed_args):
         par_map_preeq = {}
         scale_map_preeq = {}
     else:
-        par_map_preeq, scale_map_preeq = get_parameter_mapping_for_condition(
+        par_map_preeq, scale_map_preeq = _get_parameter_mapping_for_condition(
             condition_id=condition[PREEQUILIBRATION_CONDITION_ID],
             is_preeq=True,
             cur_measurement_df=cur_measurement_df,
@@ -287,7 +299,7 @@ def _map_condition(packed_args):
             allow_timepoint_specific_numeric_noise_parameters=allow_timepoint_specific_numeric_noise_parameters,
         )
 
-    par_map_sim, scale_map_sim = get_parameter_mapping_for_condition(
+    par_map_sim, scale_map_sim = _get_parameter_mapping_for_condition(
         condition_id=condition[SIMULATION_CONDITION_ID],
         is_preeq=False,
         cur_measurement_df=cur_measurement_df,
@@ -343,9 +355,16 @@ def get_parameter_mapping_for_condition(
         model:
             The model.
         simulation_parameters:
-            Model simulation parameter IDs mapped to parameter values (output
-            of ``petab.v1.sbml.get_model_parameters(.., with_values=True)``).
-            Optional, saves time if precomputed.
+            Model simulation parameter IDs mapped to parameter values.
+            Optional, saves time if precomputed. If not provided, these are
+            the free model parameters with their values
+            (:meth:`Model.get_free_parameter_ids_with_values`), plus the
+            model parameters with non-numeric initial assignments that are
+            listed in the parameter table (see
+            :func:`get_optimization_to_simulation_parameter_mapping`).
+            If provided, it must include all model parameters that are
+            listed in the parameter table; otherwise, a :class:`ValueError`
+            is raised.
         warn_unmapped:
             If ``True``, log warning regarding unmapped parameters
         scaled_parameters:
@@ -384,15 +403,61 @@ def get_parameter_mapping_for_condition(
             )
         model = SbmlModel(sbml_model=sbml_model)
 
+    if simulation_parameters is None:
+        simulation_parameters = _get_model_parameters_for_mapping(
+            model, parameter_df
+        )
+    elif parameter_df is not None:
+        # Otherwise, the parameter table entries of these parameters would
+        #  be silently ignored
+        missing = set(parameter_df.index) - simulation_parameters.keys()
+        if missing:
+            missing &= set(model.get_valid_parameters_for_parameter_table())
+        if missing:
+            raise ValueError(
+                "`simulation_parameters` must include all model parameters "
+                f"that are listed in the parameter table. Missing: {missing}."
+            )
+
+    return _get_parameter_mapping_for_condition(
+        condition_id=condition_id,
+        is_preeq=is_preeq,
+        cur_measurement_df=cur_measurement_df,
+        model=model,
+        condition_df=condition_df,
+        parameter_df=parameter_df,
+        mapping_df=mapping_df,
+        simulation_parameters=simulation_parameters,
+        warn_unmapped=warn_unmapped,
+        scaled_parameters=scaled_parameters,
+        fill_fixed_parameters=fill_fixed_parameters,
+        allow_timepoint_specific_numeric_noise_parameters=allow_timepoint_specific_numeric_noise_parameters,
+    )
+
+
+def _get_parameter_mapping_for_condition(
+    condition_id: str,
+    is_preeq: bool,
+    cur_measurement_df: pd.DataFrame | None,
+    model: Model,
+    condition_df: pd.DataFrame,
+    parameter_df: pd.DataFrame | None,
+    mapping_df: pd.DataFrame | None,
+    simulation_parameters: dict[str, float],
+    warn_unmapped: bool,
+    scaled_parameters: bool,
+    fill_fixed_parameters: bool,
+    allow_timepoint_specific_numeric_noise_parameters: bool,
+) -> tuple[ParMappingDict, ScaleMappingDict]:
+    """See :func:`get_parameter_mapping_for_condition`.
+
+    Unlike the latter, this requires complete ``simulation_parameters``
+    and does not validate them.
+    """
     if cur_measurement_df is not None:
         _perform_mapping_checks(
             cur_measurement_df,
             allow_timepoint_specific_numeric_noise_parameters=allow_timepoint_specific_numeric_noise_parameters,
-        )
-
-    if simulation_parameters is None:
-        simulation_parameters = dict(
-            model.get_free_parameter_ids_with_values()
         )
 
     # NOTE: order matters here - the former is overwritten by the latter:
@@ -542,6 +607,29 @@ def _apply_condition_parameters(
                 ) from e
 
         scale_mapping[overridee_id] = LIN
+
+
+def _get_model_parameters_for_mapping(
+    model: Model, parameter_df: pd.DataFrame | None
+) -> dict[str, float]:
+    """Get the model parameters to include in the mapping.
+
+    These are the free model parameters with their values in the model
+    (see :meth:`Model.get_free_parameter_ids_with_values`), plus the model
+    parameters that have a non-numeric initial assignment and are listed in
+    the parameter table. For the latter, the parameter table entry replaces
+    the initial assignment, and the value in the returned dict is ``NaN``,
+    since it will be taken from the parameter table.
+    """
+    model_parameters = dict(model.get_free_parameter_ids_with_values())
+    if parameter_df is None:
+        return model_parameters
+
+    listed = set(parameter_df.index)
+    for par_id in model.get_valid_parameters_for_parameter_table():
+        if par_id in listed and par_id not in model_parameters:
+            model_parameters[par_id] = np.nan
+    return model_parameters
 
 
 def _apply_parameter_table(
