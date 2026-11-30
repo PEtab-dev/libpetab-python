@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import itertools
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import libsbml
@@ -18,6 +18,7 @@ from ..v1.sbml import (
     write_sbml,
 )
 from . import MODEL_TYPE_SBML
+from ._entities import EntityCategory, EntityDynamics, EntityInfo
 from .model import Model
 
 __all__ = ["SbmlModel"]
@@ -314,6 +315,121 @@ class SbmlModel(Model):
             or self.sbml_model.getCompartment(id_) is not None
             or self.sbml_model.getRuleByVariable(id_) is not None
         )
+
+    def _iter_entities(
+        self, ids: Iterable[str] | None = None
+    ) -> Iterator[EntityInfo]:
+        """Iterate over the entities of the model.
+
+        Elements are classified as follows:
+
+        * parameters, species, compartments, and species references
+          (stoichiometries): by their rules, event assignments, and
+          participation in reactions;
+        * reactions (their rates): algebraic quantities;
+        * events, function definitions, modifier species references, rules,
+          initial assignments, and event assignments: non-quantities.
+
+        Other elements with an ID, e.g., local parameters, unit definitions,
+        or elements of SBML packages, are not classified.
+        Of ``comp`` models, only the main model is considered.
+        Variables that are determined by algebraic rules are not detected
+        as algebraic.
+
+        See :meth:`petab._models.model.Model._iter_entities`.
+        """
+        ids = None if ids is None else set(ids)
+        model = self.sbml_model
+        rule_types = {
+            rule.getVariable(): rule.getTypeCode()
+            for rule in model.getListOfRules()
+            if not rule.isAlgebraic()
+        }
+        event_assignment_targets = {
+            ea.getVariable()
+            for event in model.getListOfEvents()
+            for ea in event.getListOfEventAssignments()
+        }
+        reactants_and_products = {
+            species_ref.getSpecies()
+            for reaction in model.getListOfReactions()
+            for species_ref in itertools.chain(
+                reaction.getListOfReactants(), reaction.getListOfProducts()
+            )
+        }
+        # Not `getListOfAllElements`, which is quadratic in the model size,
+        #  and which would include local parameters of SBML L2 models.
+        for element in _iter_sbml_elements(model):
+            if not element.isSetIdAttribute():
+                continue
+            id_ = element.getIdAttribute()
+            if ids is not None and id_ not in ids:
+                continue
+            type_code = element.getTypeCode()
+            rule_type = rule_types.get(id_)
+            if type_code == libsbml.SBML_REACTION:
+                category = EntityCategory.OTHER_QUANTITY
+                dynamics = EntityDynamics.ALGEBRAIC
+            elif (
+                category := _SBML_VARIABLE_CATEGORIES.get(type_code)
+            ) is None:
+                category = EntityCategory.NON_QUANTITY
+                dynamics = None
+            elif rule_type == libsbml.SBML_ASSIGNMENT_RULE or (
+                type_code == libsbml.SBML_SPECIES_REFERENCE
+                and element.isSetStoichiometryMath()
+            ):
+                dynamics = EntityDynamics.ALGEBRAIC
+            elif rule_type == libsbml.SBML_RATE_RULE or (
+                type_code == libsbml.SBML_SPECIES
+                and not element.getBoundaryCondition()
+                and not element.getConstant()
+                and id_ in reactants_and_products
+            ):
+                dynamics = EntityDynamics.DIFFERENTIAL
+            else:
+                dynamics = EntityDynamics.CONSTANT
+            yield EntityInfo(
+                id=id_,
+                category=category,
+                dynamics=dynamics,
+                event_assigned=id_ in event_assignment_targets,
+                native_type=f"sbml:{type(element).__name__}",
+            )
+
+
+#: Categories of SBML elements whose value can be set or computed,
+#: by type code.
+_SBML_VARIABLE_CATEGORIES = {
+    libsbml.SBML_PARAMETER: EntityCategory.PARAMETER,
+    libsbml.SBML_SPECIES: EntityCategory.SPECIES,
+    libsbml.SBML_COMPARTMENT: EntityCategory.COMPARTMENT,
+    libsbml.SBML_SPECIES_REFERENCE: EntityCategory.OTHER_QUANTITY,
+}
+
+
+def _iter_sbml_elements(model: libsbml.Model) -> Iterator[libsbml.SBase]:
+    """Iterate over the SBML core elements of a model that may have an ID.
+
+    Local parameters are not included.
+    """
+    yield from model.getListOfFunctionDefinitions()
+    yield from model.getListOfCompartments()
+    yield from model.getListOfSpecies()
+    yield from model.getListOfParameters()
+    for reaction in model.getListOfReactions():
+        yield reaction
+        yield from reaction.getListOfReactants()
+        yield from reaction.getListOfProducts()
+        yield from reaction.getListOfModifiers()
+    yield from model.getListOfEvents()
+    # Before SBML L3V2, the following elements cannot have IDs.
+    if (model.getLevel(), model.getVersion()) < (3, 2):
+        return
+    yield from model.getListOfRules()
+    yield from model.getListOfInitialAssignments()
+    for event in model.getListOfEvents():
+        yield from event.getListOfEventAssignments()
 
 
 # AST node types that refer to model entities, function definitions, or time
