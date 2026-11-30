@@ -571,17 +571,14 @@ class ExperimentsToSbmlConverter:
                             _petab_to_sbml_math(change.target_value),
                         )
                     )
-            else:
+            elif changes := self._new_problem.get_changes_for_period(period):
                 use_indicator()
                 ev = self._create_period_start_event(
                     experiment=experiment,
                     i_period=i_period,
                     period=period,
                 )
-                self._create_event_assignments_for_period(
-                    ev,
-                    self._new_problem.get_changes_for_period(period),
-                )
+                self._create_event_assignments_for_period(ev, changes)
 
         if len(kept_periods) > 2:
             raise AssertionError("Expected at most two periods to be kept.")

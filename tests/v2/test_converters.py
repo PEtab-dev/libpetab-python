@@ -375,6 +375,37 @@ def test_condition_parameters_preequilibration():
     ]
 
 
+def test_no_event_for_period_without_changes():
+    """A period without changes gets no event, and an experiment without
+    changes encoded in the model gets no indicator."""
+    ant_model = """
+    species A = 1
+    k = 3
+    R1: A -> ; k * A
+    """
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony(ant_model)
+    problem.add_condition("c_preeq", k=2)
+    problem += Condition(id="c_empty", changes=[])
+    problem.add_experiment("e_preeq", -inf, "c_preeq", 0, [])
+    problem.add_experiment("e_none", -inf, [], 0, [])
+    problem.add_experiment("e_later", 0, "c_preeq", 5, "c_empty")
+
+    converted = ExperimentsToSbmlConverter(problem).convert()
+    assert converted.validate().has_errors() is False
+    sbml_model = converted.model.sbml_model
+
+    assert sbml_model.getNumEvents() == 0
+    assert not [
+        p.getId()
+        for p in sbml_model.getListOfParameters()
+        if p.getId().startswith("_petab_experiment_indicator_")
+    ]
+    kept = _kept_changes(converted)
+    assert kept["e_preeq"] == [{"k": 2.0}, {"k": 2.0}]
+    assert kept["e_none"] == [{}, {}]
+
+
 def test_simulate_experiment_to_events():
     """
     Convert PEtab experiment to SBML events and compare BasiCO simulation
