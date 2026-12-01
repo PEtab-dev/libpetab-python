@@ -597,7 +597,12 @@ def test_check_parameter_df():
 
     # NOMINAL_VALUE empty, for non-estimated parameter
     parameter_df.loc["par2", NOMINAL_VALUE] = ""
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match=r"missing for \['par2'\]"):
+        lint.check_parameter_df(df=parameter_df)
+
+    # NOMINAL_VALUE non-numeric, for non-estimated parameter
+    parameter_df.loc["par2", NOMINAL_VALUE] = "abc"
+    with pytest.raises(AssertionError, match="Expected numeric values"):
         lint.check_parameter_df(df=parameter_df)
 
     # NOMINAL_VALUE column missing, but non-estimated parameter

@@ -267,9 +267,9 @@ def check_parameter_df(
                 f"but column {NOMINAL_VALUE} is missing."
             )
         try:
-            nominal_values = df.loc[
-                non_estimated_par_ids, NOMINAL_VALUE
-            ].apply(lambda x: np.nan if pd.isna(x) else float(x))
+            nominal_values = pd.to_numeric(
+                df.loc[non_estimated_par_ids, NOMINAL_VALUE]
+            )
         except (ValueError, TypeError) as e:
             raise AssertionError(
                 f"Expected numeric values for `{NOMINAL_VALUE}` in parameter "
