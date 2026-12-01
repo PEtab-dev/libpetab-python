@@ -140,37 +140,13 @@ def test_get_model_for_condition_zero_values():
         "k_fixed = 5; k_est = 5; k_cond = 5; k_ia = 2 * 3;"
         "x = 1; x' = -(k_fixed + k_est + k_cond + k_ia) * x"
     )
-    problem = petab.Problem(
-        model=model,
-        condition_df=pd.DataFrame(
-            {petab.CONDITION_ID: ["c1"], "k_cond": [0.0]}
-        ).set_index(petab.CONDITION_ID),
-        observable_df=pd.DataFrame(
-            {
-                petab.OBSERVABLE_ID: ["obs"],
-                petab.OBSERVABLE_FORMULA: ["x"],
-                petab.NOISE_FORMULA: [1],
-            }
-        ).set_index(petab.OBSERVABLE_ID),
-        measurement_df=pd.DataFrame(
-            {
-                petab.OBSERVABLE_ID: ["obs"],
-                petab.SIMULATION_CONDITION_ID: ["c1"],
-                petab.TIME: [1.0],
-                petab.MEASUREMENT: [0.5],
-            }
-        ),
-        parameter_df=pd.DataFrame(
-            {
-                petab.PARAMETER_ID: ["k_fixed", "k_est", "k_ia"],
-                petab.PARAMETER_SCALE: [petab.LIN] * 3,
-                petab.LOWER_BOUND: [0] * 3,
-                petab.UPPER_BOUND: [10] * 3,
-                petab.NOMINAL_VALUE: [0.0] * 3,
-                petab.ESTIMATE: [0, 1, 0],
-            }
-        ).set_index(petab.PARAMETER_ID),
-    )
+    problem = petab.Problem(model=model)
+    problem.add_condition("c1", k_cond=0.0)
+    problem.add_observable("obs", "x", noise_formula=1)
+    problem.add_measurement("obs", "c1", time=1.0, measurement=0.5)
+    problem.add_parameter("k_fixed", estimate=False, nominal_value=0.0)
+    problem.add_parameter("k_est", nominal_value=0.0, lb=0, ub=10)
+    problem.add_parameter("k_ia", estimate=False, nominal_value=0.0)
 
     _, condition_model = petab.get_model_for_condition(problem, "c1")
 
