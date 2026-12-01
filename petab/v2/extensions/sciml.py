@@ -77,8 +77,22 @@ class HybridizationTable:
         return self.hybridizations
 
     @classmethod
-    def from_df(cls, df: pd.DataFrame, **kwargs) -> HybridizationTable:
-        """Create a HybridizationTable from a DataFrame."""
+    def from_df(cls, df: pd.DataFrame | None, **kwargs) -> HybridizationTable:
+        """Create a HybridizationTable from a DataFrame.
+
+        :param df: The table. Named index levels are treated as columns.
+            ``None`` or a DataFrame without rows and columns gives an empty
+            table.
+        :param kwargs: Passed to the constructor
+            (e.g., ``rel_path``, ``base_path``).
+        :return: The table.
+        :raises MissingColumnsError: If any required column is missing.
+        """
+        from ..core import _prepare_table_df
+
+        df = _prepare_table_df(
+            df, cls.__name__, [C.TARGET_ID, C.TARGET_VALUE], **kwargs
+        )
         if df is None:
             return cls(**kwargs)
 

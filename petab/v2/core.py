@@ -73,6 +73,7 @@ __all__ = [
     "MappingTable",
     "Measurement",
     "MeasurementTable",
+    "MissingColumnsError",
     "NoiseDistribution",
     "Observable",
     "ObservableTable",
@@ -140,6 +141,47 @@ def _sympify_cached(v, info: ValidationInfo) -> sp.Basic:
         return sympify_petab(v)
 
 
+class MissingColumnsError(ValueError):
+    """A PEtab table lacks required columns.
+
+    :param table: The table type, e.g., ``"ParameterTable"``.
+    :param missing_columns: The missing columns.
+    :param file: The table file, if any.
+    :param columns: The columns present in the table, used to point out
+        columns that only differ by leading or trailing whitespace.
+    """
+
+    def __init__(
+        self,
+        table: str,
+        missing_columns: list[str],
+        file: str | None = None,
+        columns: list[str] | None = None,
+    ):
+        self.table = table
+        self.missing_columns = missing_columns
+        self.file = file
+        msg = (
+            f"{table} is missing required column(s): "
+            f"{', '.join(missing_columns)}."
+        )
+        if near := [
+            c
+            for c in columns or []
+            if isinstance(c, str)
+            and c != c.strip()
+            and c.strip() in missing_columns
+        ]:
+            msg += (
+                " Column names must not have leading or trailing whitespace: "
+                + ", ".join(repr(c) for c in near)
+                + "."
+            )
+        if file is not None:
+            msg += f" File: {file}"
+        super().__init__(msg)
+
+
 def _field_to_column(info: ValidationInfo) -> str:
     """The PEtab column name for the validated field."""
     return {"lb": C.LOWER_BOUND, "ub": C.UPPER_BOUND}.get(
@@ -189,6 +231,46 @@ def _reset_index(df: pd.DataFrame) -> pd.DataFrame:
     Avoids spurious ``index`` columns for DataFrames with a default index.
     """
     return df.reset_index(drop=all(name is None for name in df.index.names))
+
+
+def _prepare_table_df(
+    df: pd.DataFrame | None,
+    table_name: str,
+    required_columns: list[str],
+    rel_path: str | Path | AnyUrl | None = None,
+    base_path: str | Path | AnyUrl | None = None,
+    **_,
+) -> pd.DataFrame | None:
+    """Prepare a DataFrame for creating a PEtab table.
+
+    Moves named index levels to columns and checks for required columns.
+
+    :param df: The table.
+    :param table_name: The table name for the error message.
+    :param required_columns: The required columns.
+    :param rel_path: The table file, for the error message.
+    :param base_path: The base path of ``rel_path``.
+    :return: The prepared DataFrame, or ``None`` if ``df`` is ``None`` or
+        has neither rows nor columns, i.e., the table is empty.
+    :raises MissingColumnsError: If any required column is missing.
+    """
+    if df is None:
+        return None
+    df = _reset_index(df)
+    if df.columns.empty and len(df) == 0:
+        return None
+    if missing := [c for c in required_columns if c not in df.columns]:
+        raise MissingColumnsError(
+            table_name,
+            missing,
+            file=(
+                _generate_path(rel_path, base_path)
+                if rel_path is not None
+                else None
+            ),
+            columns=list(df.columns),
+        )
+    return df
 
 
 def _column_name(name: str, field: FieldInfo) -> str:
@@ -367,9 +449,31 @@ class BaseTable[T: BaseModel](BaseModel):
         raise KeyError(f"{T.__name__} ID {id_} not found")
 
     @classmethod
+    def from_df(cls, df: pd.DataFrame | None, **kwargs) -> BaseTable[T]:
+        """Create a table from a DataFrame.
+
+        :param df: The table. Named index levels are treated as columns.
+            ``None`` or a DataFrame without rows and columns gives an empty
+            table.
+        :param kwargs: Passed to the constructor
+            (e.g., ``rel_path``, ``base_path``).
+        :return: The table.
+        :raises MissingColumnsError: If any required column is missing.
+        """
+        df = _prepare_table_df(
+            df, cls.__name__, cls._required_columns, **kwargs
+        )
+        if df is None:
+            return cls(**kwargs)
+        return cls._from_df(df, **kwargs)
+
+    @classmethod
     @abstractmethod
-    def from_df(cls, df: pd.DataFrame, **kwargs) -> BaseTable[T]:
-        """Create a table from a DataFrame."""
+    def _from_df(cls, df: pd.DataFrame, **kwargs) -> BaseTable[T]:
+        """Create a table from a DataFrame with all required columns.
+
+        ``df`` has no named index levels.
+        """
 
     def to_df(
         self, *, columns: TableColumns | str | None = None
@@ -588,12 +692,9 @@ class ObservableTable(BaseTable[Observable]):
         )
 
     @classmethod
-    def from_df(cls, df: pd.DataFrame, **kwargs) -> ObservableTable:
+    def _from_df(cls, df: pd.DataFrame, **kwargs) -> ObservableTable:
         """Create an ObservableTable from a DataFrame."""
-        if df is None:
-            return cls(**kwargs)
-
-        df = get_observable_df(df.copy())
+        df = get_observable_df(df)
         observables = [Observable(**row) for row in _records(_reset_index(df))]
         return cls(observables, **kwargs)
 
@@ -716,11 +817,8 @@ class ConditionTable(BaseTable[Condition]):
         return self.elements
 
     @classmethod
-    def from_df(cls, df: pd.DataFrame, **kwargs) -> ConditionTable:
+    def _from_df(cls, df: pd.DataFrame, **kwargs) -> ConditionTable:
         """Create a ConditionTable from a DataFrame."""
-        if df is None or df.empty:
-            return cls(**kwargs)
-
         # condition ID -> rows, in order of first occurrence
         #  (rows without condition ID are ignored)
         rows_by_id = {}
@@ -886,11 +984,8 @@ class ExperimentTable(BaseTable[Experiment]):
         return self.elements
 
     @classmethod
-    def from_df(cls, df: pd.DataFrame, **kwargs) -> ExperimentTable:
+    def _from_df(cls, df: pd.DataFrame, **kwargs) -> ExperimentTable:
         """Create an ExperimentTable from a DataFrame."""
-        if df is None:
-            return cls(**kwargs)
-
         experiments = []
         for experiment_id, cur_exp_df in df.groupby(C.EXPERIMENT_ID):
             periods = []
@@ -1024,12 +1119,8 @@ class MeasurementTable(BaseTable[Measurement]):
         return self.elements
 
     @classmethod
-    def from_df(cls, df: pd.DataFrame, **kwargs) -> MeasurementTable:
+    def _from_df(cls, df: pd.DataFrame, **kwargs) -> MeasurementTable:
         """Create a MeasurementTable from a DataFrame."""
-        if df is None:
-            return cls(**kwargs)
-
-        df = _reset_index(df)
         context = _new_validation_context()
         measurements = [
             Measurement.model_validate(row, context=context)
@@ -1104,12 +1195,9 @@ class MappingTable(BaseTable[Mapping]):
         return self.elements
 
     @classmethod
-    def from_df(cls, df: pd.DataFrame, **kwargs) -> MappingTable:
+    def _from_df(cls, df: pd.DataFrame, **kwargs) -> MappingTable:
         """Create a MappingTable from a DataFrame."""
-        if df is None:
-            return cls(**kwargs)
-
-        mappings = [Mapping(**row) for row in _records(_reset_index(df))]
+        mappings = [Mapping(**row) for row in _records(df)]
         return cls(mappings, **kwargs)
 
     def _to_df(self) -> pd.DataFrame:
@@ -1327,12 +1415,9 @@ class ParameterTable(BaseTable[Parameter]):
         return self.elements
 
     @classmethod
-    def from_df(cls, df: pd.DataFrame, **kwargs) -> ParameterTable:
+    def _from_df(cls, df: pd.DataFrame, **kwargs) -> ParameterTable:
         """Create a ParameterTable from a DataFrame."""
-        if df is None:
-            return cls(**kwargs)
-
-        parameters = [Parameter(**row) for row in _records(_reset_index(df))]
+        parameters = [Parameter(**row) for row in _records(df)]
 
         return cls(parameters, **kwargs)
 
