@@ -134,6 +134,52 @@ def test_get_condition_specific_models():
     check_model(condition_model)
 
 
+def test_get_model_for_condition_zero_values():
+    """Parameter values of 0 are applied, and rules for them are removed."""
+    model = SbmlModel.from_antimony(
+        "k_fixed = 5; k_est = 5; k_cond = 5; k_ia = 2 * 3;"
+        "x = 1; x' = -(k_fixed + k_est + k_cond + k_ia) * x"
+    )
+    problem = petab.Problem(
+        model=model,
+        condition_df=pd.DataFrame(
+            {petab.CONDITION_ID: ["c1"], "k_cond": [0.0]}
+        ).set_index(petab.CONDITION_ID),
+        observable_df=pd.DataFrame(
+            {
+                petab.OBSERVABLE_ID: ["obs"],
+                petab.OBSERVABLE_FORMULA: ["x"],
+                petab.NOISE_FORMULA: [1],
+            }
+        ).set_index(petab.OBSERVABLE_ID),
+        measurement_df=pd.DataFrame(
+            {
+                petab.OBSERVABLE_ID: ["obs"],
+                petab.SIMULATION_CONDITION_ID: ["c1"],
+                petab.TIME: [1.0],
+                petab.MEASUREMENT: [0.5],
+            }
+        ),
+        parameter_df=pd.DataFrame(
+            {
+                petab.PARAMETER_ID: ["k_fixed", "k_est", "k_ia"],
+                petab.PARAMETER_SCALE: [petab.LIN] * 3,
+                petab.LOWER_BOUND: [0] * 3,
+                petab.UPPER_BOUND: [10] * 3,
+                petab.NOMINAL_VALUE: [0.0] * 3,
+                petab.ESTIMATE: [0, 1, 0],
+            }
+        ).set_index(petab.PARAMETER_ID),
+    )
+
+    _, condition_model = petab.get_model_for_condition(problem, "c1")
+
+    for parameter_id in ("k_fixed", "k_est", "k_cond", "k_ia"):
+        assert condition_model.getParameter(parameter_id).getValue() == 0.0
+    assert condition_model.getNumInitialAssignments() == 0
+    assert condition_model.getParameter("x").getValue() == 1.0
+
+
 def test_sbml_model_get_referenced_ids():
     """Test that IDs referred to in any math or as a conversion factor are
     found, and IDs that are only defined are not."""
