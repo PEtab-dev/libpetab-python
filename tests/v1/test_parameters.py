@@ -47,6 +47,56 @@ def test_get_optimization_parameters():
     assert actual == expected
 
 
+@pytest.mark.parametrize(
+    "estimate",
+    [
+        [1, 0, 1],
+        [1.0, 0.0, 1.0],
+        ["1", "0", "1"],
+        # invalid, but accepted for backwards compatibility
+        [True, False, True],
+        pd.array([True, False, True], dtype="boolean"),
+        pd.array([1, pd.NA, 1], dtype="Int64"),
+    ],
+)
+def test_estimate_interpretation(estimate):
+    """`estimate` is interpreted the same for numeric and string values."""
+    df = pd.DataFrame(
+        data={
+            PARAMETER_ID: ["p1", "p2", "p3"],
+            PARAMETER_SCALE: [LOG10, LIN, LIN],
+            LOWER_BOUND: [0.1, 0.1, 0.1],
+            UPPER_BOUND: [10.0, 10.0, 10.0],
+            NOMINAL_VALUE: [1.0, 2.0, 3.0],
+            ESTIMATE: estimate,
+        }
+    ).set_index(PARAMETER_ID)
+    df_orig = df.copy()
+
+    assert petab.get_optimization_parameters(df) == ["p1", "p3"]
+    assert petab.get_optimization_parameter_scaling(df) == {
+        "p1": LOG10,
+        "p3": LIN,
+    }
+    problem = petab.Problem(parameter_df=df)
+    assert problem.x_free_indices == [0, 2]
+    assert problem.x_fixed_indices == [1]
+    assert "2 estimated parameters" in str(problem)
+
+    from petab.v1.parameter_mapping import _apply_parameter_table
+
+    # `p1` directly from the parameter table, `q` and `r` via overrides
+    par_mapping = {"p1": "p1", "q": "p2", "r": "p3"}
+    _apply_parameter_table(par_mapping, {}, df)
+    assert par_mapping == {"p1": "p1", "q": 2.0, "r": "p3"}
+    par_mapping = {"p2": "p2"}
+    _apply_parameter_table(par_mapping, {}, df)
+    assert par_mapping == {"p2": 2.0}
+
+    # the parameter table is not modified
+    pd.testing.assert_frame_equal(df, df_orig)
+
+
 def test_get_parameter_df():
     """Test parameters.get_parameter_df."""
     # parameter df missing ids

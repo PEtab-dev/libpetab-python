@@ -10,7 +10,6 @@ import pandas as pd
 
 from ..v1.C import PREEQUILIBRATION_CONDITION_ID
 from . import (
-    ESTIMATE,
     LAPLACE,
     LIN,
     LOG,
@@ -37,7 +36,7 @@ from . import (
     Problem,
 )
 from .distributions import *
-from .parameters import scale, unscale
+from .parameters import _is_estimated, scale, unscale
 
 __all__ = ["priors_to_measurements"]
 
@@ -349,7 +348,7 @@ def priors_to_measurements(problem: Problem):
     new_problem = copy.deepcopy(problem)
 
     # we only need to consider parameters that are estimated
-    par_df_tmp = problem.parameter_df.loc[problem.parameter_df[ESTIMATE] == 1]
+    par_df_tmp = problem.parameter_df.loc[_is_estimated(problem.parameter_df)]
 
     if (
         OBJECTIVE_PRIOR_TYPE not in par_df_tmp

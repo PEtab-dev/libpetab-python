@@ -257,24 +257,20 @@ def check_parameter_df(
 
     # nominal value is generally optional, but required for parameters
     #  with estimate == 0
-    non_estimated_par_ids = list(df.index[df[ESTIMATE].apply(int) != 1])
+    non_estimated_par_ids = list(df.index[~parameters._is_estimated(df)])
+    if non_estimated_par_ids and NOMINAL_VALUE not in df:
+        raise AssertionError(
+            "Parameter table contains parameters "
+            f"{non_estimated_par_ids} that are not "
+            "specified to be estimated, "
+            f"but column {NOMINAL_VALUE} is missing."
+        )
+    if NOMINAL_VALUE in df:
+        _assert_numeric_or_missing(df, NOMINAL_VALUE)
     if non_estimated_par_ids:
-        if NOMINAL_VALUE not in df:
-            raise AssertionError(
-                "Parameter table contains parameters "
-                f"{non_estimated_par_ids} that are not "
-                "specified to be estimated, "
-                f"but column {NOMINAL_VALUE} is missing."
-            )
-        try:
-            nominal_values = pd.to_numeric(
-                df.loc[non_estimated_par_ids, NOMINAL_VALUE]
-            )
-        except (ValueError, TypeError) as e:
-            raise AssertionError(
-                f"Expected numeric values for `{NOMINAL_VALUE}` in parameter "
-                "table for all non-estimated parameters."
-            ) from e
+        nominal_values = parameters._parse_floats(
+            df.loc[non_estimated_par_ids, NOMINAL_VALUE]
+        )
         if missing := list(nominal_values.index[nominal_values.isna()]):
             raise AssertionError(
                 f"`{NOMINAL_VALUE}` is required for parameters with "
@@ -636,8 +632,23 @@ def assert_parameter_bounds_are_numeric(parameter_df: pd.DataFrame) -> None:
     Raises:
         AssertionError: in case of problems
     """
-    parameter_df[LOWER_BOUND].apply(float).all()
-    parameter_df[UPPER_BOUND].apply(float).all()
+    for column in (LOWER_BOUND, UPPER_BOUND):
+        _assert_numeric_or_missing(parameter_df, column)
+
+
+def _assert_numeric_or_missing(df: pd.DataFrame, column: str) -> None:
+    """Check that the values of a column are numeric or missing.
+
+    Numeric strings are accepted, see :func:`parameters._parse_floats`.
+    """
+    values = df[column]
+    present = values.notna() & ~values.isin([""])
+    invalid = present & parameters._parse_floats(values).isna()
+    if invalid.any():
+        raise AssertionError(
+            f"Expected numeric values in `{column}` column, but got "
+            f"{values[invalid].to_dict()}."
+        )
 
 
 def check_parameter_bounds(parameter_df: pd.DataFrame) -> None:
@@ -653,31 +664,45 @@ def check_parameter_bounds(parameter_df: pd.DataFrame) -> None:
         AssertionError: in case of problems
 
     """
-    for _, row in parameter_df.iterrows():
-        if int(row[ESTIMATE]):
-            if not row[LOWER_BOUND] <= row[UPPER_BOUND]:
-                raise AssertionError(
-                    f"{LOWER_BOUND} greater than {UPPER_BOUND} for "
-                    f"{PARAMETER_ID} {row.name}."
-                )
-            if (row[LOWER_BOUND] < 0.0 or row[UPPER_BOUND] < 0.0) and row[
-                PARAMETER_SCALE
-            ] in [LOG, LOG10]:
-                raise AssertionError(
-                    f"Bounds for {row[PARAMETER_SCALE]} scaled parameter "
-                    f"{row.name} must be positive."
-                )
-            if (
-                row.get(PARAMETER_SCALE, LIN) in [LOG, LOG10]
-                and (row[LOWER_BOUND] == 0.0 or row[UPPER_BOUND] == 0.0)
-                and not row.get(INITIALIZATION_PRIOR_TYPE)
-            ):
-                raise AssertionError(
-                    f"Bounds for {row[PARAMETER_SCALE]} scaled parameter "
-                    f"{row.name} must be positive if no "
-                    f"{INITIALIZATION_PRIOR_TYPE} is provided. "
-                    "Cannot sample from unbounded interval."
-                )
+    df = parameter_df[parameters._is_estimated(parameter_df)]
+    lb = parameters._parse_floats(df[LOWER_BOUND])
+    ub = parameters._parse_floats(df[UPPER_BOUND])
+
+    def ids(mask: pd.Series) -> list:
+        return list(df.index[mask])
+
+    if (missing := lb.isna() | ub.isna()).any():
+        raise AssertionError(
+            f"`{LOWER_BOUND}` and `{UPPER_BOUND}` are required for estimated "
+            f"parameters, but are missing for {ids(missing)}."
+        )
+    if (invalid := lb > ub).any():
+        raise AssertionError(
+            f"`{LOWER_BOUND}` greater than `{UPPER_BOUND}` for {ids(invalid)}."
+        )
+
+    if PARAMETER_SCALE in df:
+        log_scaled = df[PARAMETER_SCALE].isin([LOG, LOG10])
+    else:
+        log_scaled = pd.Series(False, index=df.index)
+    if (invalid := log_scaled & ((lb < 0.0) | (ub < 0.0))).any():
+        raise AssertionError(
+            f"Bounds for log- or log10-scaled parameters must be positive, "
+            f"but are negative for {ids(invalid)}."
+        )
+    if INITIALIZATION_PRIOR_TYPE in df:
+        # NaN is truthy, so empty cells currently count as a provided prior
+        has_init_prior = df[INITIALIZATION_PRIOR_TYPE].map(bool)
+    else:
+        has_init_prior = pd.Series(False, index=df.index)
+    if (
+        invalid := log_scaled & ((lb == 0.0) | (ub == 0.0)) & ~has_init_prior
+    ).any():
+        raise AssertionError(
+            f"Bounds for log- or log10-scaled parameters must be positive if "
+            f"no `{INITIALIZATION_PRIOR_TYPE}` is provided, but are zero for "
+            f"{ids(invalid)}. Cannot sample from unbounded interval."
+        )
 
 
 def assert_parameter_prior_type_is_valid(parameter_df: pd.DataFrame) -> None:
@@ -780,11 +805,13 @@ def assert_parameter_estimate_is_boolean(parameter_df: pd.DataFrame) -> None:
     Raises:
         AssertionError: in case of problems
     """
-    for estimate in parameter_df[ESTIMATE]:
-        if int(estimate) not in [True, False]:
-            raise AssertionError(
-                f"Expected 0 or 1 but got {estimate} in {ESTIMATE} column."
-            )
+    values = parameter_df[ESTIMATE]
+    invalid = parameters._parse_estimate(values).isna()
+    if invalid.any():
+        raise AssertionError(
+            f"Expected 0 or 1 in `{ESTIMATE}` column, but got "
+            f"{values[invalid].to_dict()}."
+        )
 
 
 def is_scalar_float(x: Any):

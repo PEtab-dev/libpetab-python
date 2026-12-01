@@ -164,17 +164,17 @@ class Problem:
 
         if self.parameter_df is not None:
             num_estimated_parameters = (
-                sum(self.parameter_df[ESTIMATE] == 1)
+                parameters._is_estimated(self.parameter_df).sum()
                 if ESTIMATE in self.parameter_df
                 else self.parameter_df.shape[0]
             )
-            parameters = f"{num_estimated_parameters} estimated parameters"
+            parameters_str = f"{num_estimated_parameters} estimated parameters"
         else:
-            parameters = "without parameter_df table"
+            parameters_str = "without parameter_df table"
 
         return (
             f"PEtab Problem {model}, {conditions}, {observables}, "
-            f"{measurements}, {parameters}"
+            f"{measurements}, {parameters_str}"
         )
 
     @staticmethod
@@ -882,14 +882,14 @@ class Problem:
     @property
     def x_free_indices(self) -> list[int]:
         """Parameter table estimated parameter indices."""
-        estimated = list(self.parameter_df[ESTIMATE])
-        return [j for j, val in enumerate(estimated) if val != 0]
+        estimated = parameters._is_estimated(self.parameter_df)
+        return [j for j, val in enumerate(estimated) if val]
 
     @property
     def x_fixed_indices(self) -> list[int]:
         """Parameter table non-estimated parameter indices."""
-        estimated = list(self.parameter_df[ESTIMATE])
-        return [j for j, val in enumerate(estimated) if val == 0]
+        estimated = parameters._is_estimated(self.parameter_df)
+        return [j for j, val in enumerate(estimated) if not val]
 
     def get_simulation_conditions_from_measurement_df(self):
         """See petab.v1.get_simulation_conditions"""

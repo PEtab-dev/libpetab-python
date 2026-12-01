@@ -131,7 +131,49 @@ def get_optimization_parameters(parameter_df: pd.DataFrame) -> list[str]:
     Returns:
         List of IDs of parameters selected for optimization.
     """
-    return list(parameter_df.index[parameter_df[ESTIMATE] == 1])
+    return list(parameter_df.index[_is_estimated(parameter_df)])
+
+
+def _parse_floats(values: pd.Series, allow_bool: bool = False) -> pd.Series:
+    """Convert parameter table values to float.
+
+    Real numbers and numeric strings are converted. Anything else,
+    including missing values, complex numbers, and booleans (unless
+    ``allow_bool`` is set), gives NaN. ``values`` is not modified.
+    """
+    if values.dtype.kind in "iuf":
+        return values.astype(float)
+    invalid = values.map(
+        lambda v: (
+            isinstance(v, complex)
+            or (not allow_bool and isinstance(v, bool | np.bool_))
+        )
+    )
+    return pd.to_numeric(values.mask(invalid), errors="coerce").astype(float)
+
+
+def _parse_estimate(values: pd.Series, allow_bool: bool = False) -> pd.Series:
+    """Parse the values of the ``estimate`` column.
+
+    Accepted are numbers equal to 0 or 1, and the strings ``"0"`` and
+    ``"1"``. Booleans are only accepted if ``allow_bool`` is set. Returns a
+    new float series with 0, 1, or NaN for invalid values.
+    """
+    result = _parse_floats(values, allow_bool)
+    if values.dtype.kind not in "iufb":
+        is_str = values.map(lambda v: isinstance(v, str))
+        result = result.mask(is_str & ~values.isin(["0", "1"]))
+    return result.where(result.isin([0, 1]))
+
+
+def _is_estimated(parameter_df: pd.DataFrame) -> pd.Series:
+    """Get a boolean mask of the estimated parameters.
+
+    See :func:`_parse_estimate` for the accepted values. Booleans, which
+    are invalid, are still interpreted as 0 or 1 for backwards
+    compatibility. Other invalid values count as not estimated.
+    """
+    return _parse_estimate(parameter_df[ESTIMATE], allow_bool=True) == 1
 
 
 def get_optimization_parameter_scaling(
@@ -148,7 +190,7 @@ def get_optimization_parameter_scaling(
         Dictionary with optimization parameter IDs mapped to parameter scaling
         strings.
     """
-    estimated_df = parameter_df.loc[parameter_df[ESTIMATE] == 1]
+    estimated_df = parameter_df.loc[_is_estimated(parameter_df)]
     return dict(
         zip(estimated_df.index, estimated_df[PARAMETER_SCALE], strict=True)
     )
@@ -521,7 +563,7 @@ def get_priors_from_df(
         List with prior information.
     """
     # get types and parameters of priors from dataframe
-    par_to_estimate = parameter_df.loc[parameter_df[ESTIMATE] == 1]
+    par_to_estimate = parameter_df.loc[_is_estimated(parameter_df)]
 
     if parameter_ids is not None:
         try:
