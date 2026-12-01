@@ -3,6 +3,7 @@ from math import nan
 
 import numpy as np
 import pandas as pd
+import pytest
 
 import petab.v1 as petab
 from petab import ENV_NUM_THREADS
@@ -712,3 +713,81 @@ def test_fill_in_nominal_values():
 
     assert expected_par == par_mapping
     assert expected_scale == scale_mapping
+
+
+def test_parameter_table_replaces_initial_assignment():
+    """A parameter table entry replaces a model parameter's initial
+    assignment, also if the assignment is not numeric."""
+    problem = petab.Problem(
+        model=SbmlModel.from_antimony(
+            """
+            k_base = 1.5
+            k_derived = k_base + 1
+            k_other = k_base + 2
+            k_cond = 3
+            x = 1
+            x' = -(k_derived + k_other + k_cond) * x
+            """
+        )
+    )
+    problem.add_condition("c1", k_cond="k_derived")
+    problem.add_observable("obs", "x", noise_formula="noiseParameter1_obs")
+    problem.add_measurement(
+        "obs", "c1", 1.0, 0.5, noise_parameters=["k_derived"]
+    )
+    problem.add_parameter(
+        "k_base", nominal_value=1.5, scale=LIN, lb=0.1, ub=100
+    )
+    # the nominal value differs from the initial assignment (2.5)
+    problem.add_parameter(
+        "k_derived", nominal_value=7.0, scale=LOG10, lb=0.1, ub=100
+    )
+
+    # k_derived estimated
+    ((_, par_map, _, scale_map),) = (
+        problem.get_optimization_to_simulation_parameter_mapping()
+    )
+    assert par_map["k_derived"] == "k_derived"
+    assert scale_map["k_derived"] == LOG10
+    # condition and measurement table references resolve to the same value
+    assert par_map["k_cond"] == "k_derived"
+    assert par_map["noiseParameter1_obs"] == "k_derived"
+    # not listed in the parameter table: the initial assignment applies
+    assert "k_other" not in par_map
+
+    # k_derived fixed
+    problem.parameter_df.loc["k_derived", ESTIMATE] = 0
+    for scaled, expected in ((False, 7.0), (True, np.log10(7.0))):
+        ((_, par_map, _, _),) = (
+            problem.get_optimization_to_simulation_parameter_mapping(
+                scaled_parameters=scaled
+            )
+        )
+        assert par_map["k_derived"] == expected
+        assert par_map["k_cond"] == expected
+        assert par_map["noiseParameter1_obs"] == expected
+        assert "k_other" not in par_map
+
+    # same for the single-condition mapping
+    kwargs = {
+        "condition_id": "c1",
+        "is_preeq": False,
+        "cur_measurement_df": problem.measurement_df,
+        "parameter_df": problem.parameter_df,
+        "model": problem.model,
+        "condition_df": problem.condition_df,
+    }
+    par_map, _ = petab.get_parameter_mapping_for_condition(**kwargs)
+    assert par_map["k_derived"] == 7.0
+    assert par_map["k_cond"] == 7.0
+    assert par_map["noiseParameter1_obs"] == 7.0
+    assert "k_other" not in par_map
+
+    # precomputed simulation parameters must include listed parameters
+    with pytest.raises(ValueError, match="k_derived"):
+        petab.get_parameter_mapping_for_condition(
+            **kwargs,
+            simulation_parameters=dict(
+                problem.model.get_free_parameter_ids_with_values()
+            ),
+        )

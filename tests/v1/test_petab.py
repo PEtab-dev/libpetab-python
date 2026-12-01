@@ -359,6 +359,93 @@ def test_create_parameter_df(
     assert parameter_df.loc["p0", NOMINAL_VALUE] == 3.0
 
 
+def test_create_parameter_df_initial_assignments():
+    """Test petab.create_parameter_df with initial assignment targets."""
+    problem = Problem(
+        model=SbmlModel.from_antimony(
+            """
+            function f(x)
+                2 * x
+            end
+            unit foo = mole
+            k_base = 1.5
+            k_derived = k_base + 1
+            k_num = 2 * 3
+            k_log = log(2, 8)
+            k_units = 3 foo * 2
+            k_fun = f(2)
+            # syntactically not closed-form
+            k_zero = k_base - k_base
+            k_override = k_base * 2
+            k_override_num = 2 * 4
+            k_time = time
+            k_nan = sqrt(-1)
+            k_fun_unused = f(3)
+            k_cond = 1
+            conc = 1
+            conc' = -k_derived * conc
+            """
+        )
+    )
+    # all k_* but k_base and k_cond are initial assignment targets
+    assert problem.model.sbml_model.getNumInitialAssignments() == 11
+
+    # condition table reference to a non-closed-form IA target
+    problem.add_condition("c1", k_cond="k_fun")
+    problem.add_observable(
+        "obs",
+        "observableParameter1_obs * observableParameter2_obs * conc",
+        noise_formula="noiseParameter1_obs",
+    )
+    problem.add_measurement(
+        "obs",
+        "c1",
+        1.0,
+        0.5,
+        observable_parameters=["k_zero", "k_override_num"],
+        noise_parameters=["k_override"],
+    )
+    problem.add_measurement(
+        "obs", "c1", 2.0, 0.4, observable_parameters=[1, 2]
+    )
+    parameter_df = problem.create_parameter_df(include_optional=True)
+    # targets of non-closed-form initial assignments are omitted
+    #  (k_derived, k_time, k_nan, k_fun_unused), unless referenced in the
+    #  measurement or condition table (k_fun, k_zero, k_override);
+    #  k_cond is a condition table column
+    assert parameter_df.index.tolist() == [
+        "k_base",
+        "k_num",
+        "k_log",
+        "k_units",
+        "k_fun",
+        "k_zero",
+        "k_override",
+        "k_override_num",
+    ]
+    assert parameter_df.loc["k_base", NOMINAL_VALUE] == 1.5
+    assert parameter_df.loc["k_override_num", NOMINAL_VALUE] == 8.0
+    # closed-form initial assignments are evaluated
+    assert parameter_df.loc["k_num", NOMINAL_VALUE] == 6.0
+    # (libsbml's evaluator would give log10(8), sbmlteam/libsbml#524)
+    assert parameter_df.loc["k_log", NOMINAL_VALUE] == pytest.approx(3)
+    assert parameter_df.loc["k_units", NOMINAL_VALUE] == 6.0
+    # not closed-form: no nominal value from the initial assignment
+    assert np.isnan(parameter_df.loc["k_fun", NOMINAL_VALUE])
+
+    # required parameters only
+    parameter_df = problem.create_parameter_df()
+    assert parameter_df.index.tolist() == [
+        "k_zero",
+        "k_override_num",
+        "k_override",
+    ]
+    assert parameter_df.loc["k_override_num", NOMINAL_VALUE] == 8.0
+    # not closed-form: the nominal value falls back to the SBML `value`
+    #  attribute (unset here), not the initial assignment
+    assert np.isnan(parameter_df.loc["k_override", NOMINAL_VALUE])
+
+
 def test_flatten_timepoint_specific_output_overrides():
     """Test flatten_timepoint_specific_output_overrides"""
     observable_df = pd.DataFrame(

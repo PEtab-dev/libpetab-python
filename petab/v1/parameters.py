@@ -171,6 +171,34 @@ def create_parameter_df(
     All table entries can be provided as string or list-like with length
     matching the number of parameters
 
+    .. note::
+
+       A parameter table entry for the target of an initial assignment
+       replaces that assignment. Therefore, with ``include_optional=True``,
+       targets of initial assignments that are not closed-form
+       (e.g., ``k_base + 1``) are omitted, since listing them would discard
+       the assignment.
+       They are still included if they are referenced in the measurement
+       table (as observable or noise parameter overrides) or as values in
+       the condition table: named overrides must be listed in the parameter
+       table, and condition table references cannot be resolved from
+       initial assignments that are not closed-form. Their parameter table
+       entry then replaces the initial assignment; to keep the assignment,
+       reference a separate parameter instead.
+
+       An initial assignment is closed-form if it refers to no model
+       entities, function definitions, or time, and evaluates to a real
+       number or infinity (e.g., ``2 * 3``, but not ``k_base + 1`` or
+       ``sqrt(-1)``). The first part is decided syntactically, so
+       ``k - k`` is not closed-form.
+
+       For targets of closed-form initial assignments, the nominal value is
+       the value of the assignment. For all other model parameters, it is
+       the SBML ``value`` attribute, which is often unset (``NaN``) for
+       targets of initial assignments.
+
+       This only applies to SBML models.
+
     Arguments:
         sbml_model: SBML Model (deprecated, mutually exclusive with ``model``)
         model: PEtab model (mutually exclusive with ``sbml_model``)
@@ -181,7 +209,7 @@ def create_parameter_df(
             required to be present in the parameter table. If set to ``True``,
             this returns all parameters that are allowed to be present in the
             parameter table (i.e. also including parameters specified in the
-            model).
+            model), with the exception described in the note above.
         parameter_scale: parameter scaling
         lower_bound: lower bound for parameter value
         upper_bound: upper bound for parameter value
@@ -205,6 +233,7 @@ def create_parameter_df(
                 "Arguments `model` and `sbml_model` are mutually exclusive."
             )
         model = SbmlModel(sbml_model=sbml_model)
+    ia_values = _get_initial_assignment_values(model)
     if include_optional:
         parameter_ids = list(
             get_valid_parameters_for_parameter_table(
@@ -214,6 +243,22 @@ def create_parameter_df(
                 measurement_df=measurement_df,
             )
         )
+        # Omit targets of non-closed-form initial assignments, unless
+        #  referenced in the measurement or condition table (see docstring)
+        skip = {id_ for id_, value in ia_values.items() if value is None}
+        if skip and measurement_df is not None:
+            for col in (OBSERVABLE_PARAMETERS, NOISE_PARAMETERS):
+                if col not in measurement_df:
+                    continue
+                for value in measurement_df[col]:
+                    skip.difference_update(
+                        measurements.split_parameter_replacement_list(value)
+                    )
+        if skip and condition_df is not None:
+            skip.difference_update(
+                conditions.get_parametric_overrides(condition_df)
+            )
+        parameter_ids = [p for p in parameter_ids if p not in skip]
     else:
         parameter_ids = list(
             get_required_parameters_for_parameter_table(
@@ -244,6 +289,9 @@ def create_parameter_df(
 
     # For model parameters, set nominal values as defined in the model
     for parameter_id in df.index:
+        if (value := ia_values.get(parameter_id)) is not None:
+            df.loc[parameter_id, NOMINAL_VALUE] = value
+            continue
         try:
             df.loc[parameter_id, NOMINAL_VALUE] = model.get_parameter_value(
                 parameter_id
@@ -253,6 +301,21 @@ def create_parameter_df(
             # is potentially not present in the model
             pass
     return df
+
+
+def _get_initial_assignment_values(
+    model: Model | None,
+) -> dict[str, float | None]:
+    """Get the initial assignment targets of the model and their values.
+
+    See ``SbmlModel._get_initial_assignment_values``.
+    Empty for non-SBML models.
+    """
+    from .models.sbml_model import SbmlModel
+
+    if not isinstance(model, SbmlModel):
+        return {}
+    return model._get_initial_assignment_values()
 
 
 def get_required_parameters_for_parameter_table(
