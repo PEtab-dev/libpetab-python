@@ -664,39 +664,45 @@ def check_parameter_bounds(parameter_df: pd.DataFrame) -> None:
         AssertionError: in case of problems
 
     """
-    is_estimated = parameters._is_estimated(parameter_df)
-    lower_bounds = parameters._parse_floats(parameter_df[LOWER_BOUND])
-    upper_bounds = parameters._parse_floats(parameter_df[UPPER_BOUND])
-    for (par_id, row), estimated, lb, ub in zip(
-        parameter_df.iterrows(),
-        is_estimated,
-        lower_bounds,
-        upper_bounds,
-        strict=True,
-    ):
-        if not estimated:
-            continue
-        if not lb <= ub:
-            raise AssertionError(
-                f"{LOWER_BOUND} greater than {UPPER_BOUND} for "
-                f"{PARAMETER_ID} {par_id}."
-            )
-        if (lb < 0.0 or ub < 0.0) and row[PARAMETER_SCALE] in [LOG, LOG10]:
-            raise AssertionError(
-                f"Bounds for {row[PARAMETER_SCALE]} scaled parameter "
-                f"{par_id} must be positive."
-            )
-        if (
-            row.get(PARAMETER_SCALE, LIN) in [LOG, LOG10]
-            and (lb == 0.0 or ub == 0.0)
-            and not row.get(INITIALIZATION_PRIOR_TYPE)
-        ):
-            raise AssertionError(
-                f"Bounds for {row[PARAMETER_SCALE]} scaled parameter "
-                f"{par_id} must be positive if no "
-                f"{INITIALIZATION_PRIOR_TYPE} is provided. "
-                "Cannot sample from unbounded interval."
-            )
+    df = parameter_df[parameters._is_estimated(parameter_df)]
+    lb = parameters._parse_floats(df[LOWER_BOUND])
+    ub = parameters._parse_floats(df[UPPER_BOUND])
+
+    def ids(mask: pd.Series) -> list:
+        return list(df.index[mask])
+
+    if (missing := lb.isna() | ub.isna()).any():
+        raise AssertionError(
+            f"`{LOWER_BOUND}` and `{UPPER_BOUND}` are required for estimated "
+            f"parameters, but are missing for {ids(missing)}."
+        )
+    if (invalid := lb > ub).any():
+        raise AssertionError(
+            f"`{LOWER_BOUND}` greater than `{UPPER_BOUND}` for {ids(invalid)}."
+        )
+
+    if PARAMETER_SCALE in df:
+        log_scaled = df[PARAMETER_SCALE].isin([LOG, LOG10])
+    else:
+        log_scaled = pd.Series(False, index=df.index)
+    if (invalid := log_scaled & ((lb < 0.0) | (ub < 0.0))).any():
+        raise AssertionError(
+            f"Bounds for log- or log10-scaled parameters must be positive, "
+            f"but are negative for {ids(invalid)}."
+        )
+    if INITIALIZATION_PRIOR_TYPE in df:
+        # NaN is truthy, so empty cells currently count as a provided prior
+        has_init_prior = df[INITIALIZATION_PRIOR_TYPE].map(bool)
+    else:
+        has_init_prior = pd.Series(False, index=df.index)
+    if (
+        invalid := log_scaled & ((lb == 0.0) | (ub == 0.0)) & ~has_init_prior
+    ).any():
+        raise AssertionError(
+            f"Bounds for log- or log10-scaled parameters must be positive if "
+            f"no `{INITIALIZATION_PRIOR_TYPE}` is provided, but are zero for "
+            f"{ids(invalid)}. Cannot sample from unbounded interval."
+        )
 
 
 def assert_parameter_prior_type_is_valid(parameter_df: pd.DataFrame) -> None:

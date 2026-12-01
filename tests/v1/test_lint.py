@@ -404,6 +404,36 @@ def test_check_parameter_bounds_string_values():
     )
 
 
+def test_check_parameter_bounds_reports_all():
+    df = pd.DataFrame(
+        {
+            PARAMETER_ID: ["p1", "p2", "p3", "p4", "p5", "p6"],
+            LOWER_BOUND: ["", np.nan, 3, 3, 0, -1],
+            UPPER_BOUND: [1, 1, 2, 2, 1, 1],
+            ESTIMATE: [1, 1, 1, 0, 1, 1],
+            PARAMETER_SCALE: [LIN, LIN, LIN, LIN, LOG10, LOG],
+        }
+    ).set_index(PARAMETER_ID)
+
+    with pytest.raises(AssertionError, match=r"missing for \['p1', 'p2'\]"):
+        lint.check_parameter_bounds(df)
+
+    df = df.drop(["p1", "p2"])
+    with pytest.raises(AssertionError, match=r"greater .* for \['p3'\]"):
+        lint.check_parameter_bounds(df)
+
+    df = df.drop("p3")
+    with pytest.raises(AssertionError, match=r"negative for \['p6'\]"):
+        lint.check_parameter_bounds(df)
+
+    df = df.drop("p6")
+    with pytest.raises(AssertionError, match=r"zero for \['p5'\]"):
+        lint.check_parameter_bounds(df)
+
+    df[INITIALIZATION_PRIOR_TYPE] = [NORMAL, NORMAL]
+    lint.check_parameter_bounds(df)
+
+
 def test_assert_parameter_estimate_is_boolean():
     valid = [0, 1, 0.0, 1.0, np.int64(1), np.float32(0), "0", "1"]
     lint.assert_parameter_estimate_is_boolean(
