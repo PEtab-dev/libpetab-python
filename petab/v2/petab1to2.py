@@ -16,7 +16,7 @@ import sympy as sp
 from pandas.io.common import get_handle, is_url
 
 from .. import v1, v2
-from ..v1.parameters import scale, unscale
+from ..v1.parameters import _is_estimated, scale, unscale
 from ..v1.yaml import get_path_prefix, load_yaml
 from ..v1.yaml import validate as validate_yaml
 from ..versions import get_major_version
@@ -616,7 +616,7 @@ def _has_objective_priors(parameter_df: pd.DataFrame) -> bool:
     return bool(
         (
             parameter_df[v1.C.OBJECTIVE_PRIOR_TYPE].notna()
-            & (parameter_df[v1.C.ESTIMATE].astype(int) == 1)
+            & _is_estimated(parameter_df)
         ).any()
     )
 
@@ -638,9 +638,9 @@ def v1v2_parameter_df(
     df = parameter_df.copy().reset_index()
 
     # parameter.estimate: int -> bool
-    df[v2.C.ESTIMATE] = df[v1.C.ESTIMATE].apply(
-        lambda x: str(bool(int(x))).lower()
-    )
+    df[v2.C.ESTIMATE] = (
+        _is_estimated(parameter_df).map({True: "true", False: "false"})
+    ).to_numpy()
 
     has_priors = _has_objective_priors(parameter_df)
 
@@ -745,7 +745,7 @@ def v1v2_parameter_df(
         msg = "Parameter scales are not supported in PEtab v2."
         reparametrizable = (
             parameter_df[v1.C.PARAMETER_SCALE].isin([v1.C.LOG, v1.C.LOG10])
-            & (parameter_df[v1.C.ESTIMATE].astype(int) == 1)
+            & _is_estimated(parameter_df)
             & (parameter_df[v1.C.LOWER_BOUND] >= 0)
         )
         if reparametrize == "none" and reparametrizable.any():
@@ -828,7 +828,10 @@ def _reparametrize_log_scaled(
     zero_bound = []
     # non-estimated parameters whose priors cannot be converted
     no_prior = set()
-    for par_id, row in df.iterrows():
+    is_estimated = _is_estimated(df)
+    for (par_id, row), estimate in zip(
+        df.iterrows(), is_estimated, strict=True
+    ):
         pscale = row[v1.C.PARAMETER_SCALE]
         if pscale not in (v1.C.LOG, v1.C.LOG10):
             continue
@@ -842,7 +845,6 @@ def _reparametrize_log_scaled(
             # A prior over the unscaled parameter. Its conversion already
             #  preserves the objective function.
             continue
-        estimate = int(row[v1.C.ESTIMATE])
         is_selected = estimate and (
             reparametrize == "all" or prior_type is not None
         )

@@ -57,12 +57,13 @@ def sample_parameter_startpoints(
         Array of sampled starting points with dimensions
         `n_startpoints` x `n_optimization_parameters`
     """
+    from .parameters import _is_estimated
     from .priors import Prior
 
     if seed is not None:
         np.random.seed(seed)
 
-    par_to_estimate = parameter_df.loc[parameter_df[ESTIMATE] == 1]
+    par_to_estimate = parameter_df.loc[_is_estimated(parameter_df)]
 
     if parameter_ids is not None:
         try:

@@ -131,7 +131,73 @@ def get_optimization_parameters(parameter_df: pd.DataFrame) -> list[str]:
     Returns:
         List of IDs of parameters selected for optimization.
     """
-    return list(parameter_df.index[parameter_df[ESTIMATE] == 1])
+    return list(parameter_df.index[_is_estimated(parameter_df)])
+
+
+def _parse_float(value) -> float:
+    """Convert a parameter table value to float.
+
+    Real numbers (except booleans) and strings accepted by :func:`float`
+    are converted. Anything else, including missing values, gives NaN.
+    """
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return np.nan
+    if isinstance(value, numbers.Real) and not isinstance(
+        value, bool | np.bool_
+    ):
+        return float(value)
+    return np.nan
+
+
+def _parse_floats(values: pd.Series) -> pd.Series:
+    """Convert parameter table values to float, see :func:`_parse_float`.
+
+    Returns a new series; ``values`` is not modified.
+    """
+    if values.dtype.kind in "iuf":
+        return values.astype(float)
+    return values.map(_parse_float).astype(float)
+
+
+def _parse_estimate(values: pd.Series, allow_bool: bool = False) -> pd.Series:
+    """Parse the values of the ``estimate`` column.
+
+    Accepted are integers and floats equal to 0 or 1, and the strings
+    ``"0"`` and ``"1"``. Booleans are only accepted if ``allow_bool`` is
+    set. Returns a new float series with 0, 1, or NaN for invalid values;
+    ``values`` is not modified.
+    """
+
+    def parse(value) -> float:
+        if isinstance(value, str):
+            return {"0": 0.0, "1": 1.0}.get(value, np.nan)
+        if isinstance(value, bool | np.bool_):
+            return float(value) if allow_bool else np.nan
+        if isinstance(value, numbers.Real) and value in (0, 1):
+            return float(value)
+        return np.nan
+
+    if values.dtype.kind in "iuf":
+        return values.where(values.isin([0, 1])).astype(float)
+    return values.map(parse).astype(float)
+
+
+def _is_estimated(parameter_df: pd.DataFrame) -> pd.Series:
+    """Get a boolean mask of the estimated parameters.
+
+    See :func:`_parse_estimate` for the accepted values. Booleans, which
+    are invalid, are still interpreted as 0 or 1 for backwards
+    compatibility. Other invalid values count as not estimated.
+    ``parameter_df`` is not modified.
+    """
+    values = parameter_df[ESTIMATE]
+    if isinstance(values.dtype, np.dtype) and values.dtype.kind in "iufb":
+        # fast path, equivalent to the general case
+        return values == 1
+    return _parse_estimate(values, allow_bool=True) == 1
 
 
 def get_optimization_parameter_scaling(
@@ -148,7 +214,7 @@ def get_optimization_parameter_scaling(
         Dictionary with optimization parameter IDs mapped to parameter scaling
         strings.
     """
-    estimated_df = parameter_df.loc[parameter_df[ESTIMATE] == 1]
+    estimated_df = parameter_df.loc[_is_estimated(parameter_df)]
     return dict(
         zip(estimated_df.index, estimated_df[PARAMETER_SCALE], strict=True)
     )
@@ -458,7 +524,7 @@ def get_priors_from_df(
         List with prior information.
     """
     # get types and parameters of priors from dataframe
-    par_to_estimate = parameter_df.loc[parameter_df[ESTIMATE] == 1]
+    par_to_estimate = parameter_df.loc[_is_estimated(parameter_df)]
 
     if parameter_ids is not None:
         try:

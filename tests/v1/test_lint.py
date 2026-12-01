@@ -3,6 +3,7 @@ import subprocess
 from math import nan
 from unittest.mock import patch
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -386,6 +387,74 @@ def test_check_parameter_bounds():
         )
 
 
+def test_check_parameter_bounds_string_values():
+    # numeric strings are compared as numbers, not lexicographically
+    lint.check_parameter_bounds(
+        pd.DataFrame({LOWER_BOUND: ["9"], UPPER_BOUND: [10], ESTIMATE: ["1"]})
+    )
+    with pytest.raises(AssertionError, match="greater than"):
+        lint.check_parameter_bounds(
+            pd.DataFrame(
+                {LOWER_BOUND: ["20"], UPPER_BOUND: [10], ESTIMATE: ["1"]}
+            )
+        )
+    # not estimated
+    lint.check_parameter_bounds(
+        pd.DataFrame({LOWER_BOUND: ["20"], UPPER_BOUND: [10], ESTIMATE: ["0"]})
+    )
+
+
+def test_assert_parameter_estimate_is_boolean():
+    valid = [0, 1, 0.0, 1.0, np.int64(1), np.float32(0), "0", "1"]
+    lint.assert_parameter_estimate_is_boolean(
+        pd.DataFrame({ESTIMATE: pd.Series(valid, dtype=object)})
+    )
+
+    for invalid in (
+        *("abc", "", "1.0", "+1", "01", " 1", "true"),
+        *(True, False, 1 + 0j, nan, None, pd.NA, 0.5, 2, -1, float("inf")),
+    ):
+        df = pd.DataFrame(
+            {
+                ESTIMATE: pd.Series(
+                    [1, invalid], index=["p_valid", "p_invalid"], dtype=object
+                )
+            }
+        )
+        with pytest.raises(AssertionError) as excinfo:
+            lint.assert_parameter_estimate_is_boolean(df)
+        assert "p_invalid" in str(excinfo.value)
+        assert "p_valid" not in str(excinfo.value)
+
+
+def test_assert_parameter_bounds_are_numeric():
+    # missing values are allowed here
+    valid = [0, 1.5, "1e-3", "-inf", nan, None, pd.NA, ""]
+    df = pd.DataFrame(
+        {
+            LOWER_BOUND: pd.Series(valid, dtype=object),
+            UPPER_BOUND: pd.Series(valid, dtype=object),
+        }
+    )
+    lint.assert_parameter_bounds_are_numeric(df)
+
+    for column in (LOWER_BOUND, UPPER_BOUND):
+        df = pd.DataFrame(
+            {
+                LOWER_BOUND: [1, 1],
+                UPPER_BOUND: [2, 2],
+            },
+            index=["p_valid", "p_invalid"],
+            dtype=object,
+        )
+        for invalid in ("abc", "nan", True):
+            df.loc["p_invalid", column] = invalid
+            with pytest.raises(AssertionError, match=column) as excinfo:
+                lint.assert_parameter_bounds_are_numeric(df)
+            assert "p_invalid" in str(excinfo.value)
+            assert "p_valid" not in str(excinfo.value)
+
+
 def test_assert_parameter_prior_type_is_valid():
     """Check lint.assert_parameter_prior_type_is_valid."""
     lint.assert_parameter_prior_type_is_valid(
@@ -605,6 +674,12 @@ def test_check_parameter_df():
     with pytest.raises(AssertionError, match="Expected numeric values"):
         lint.check_parameter_df(df=parameter_df)
 
+    # NOMINAL_VALUE non-numeric, for estimated parameter
+    parameter_df.loc["par2", NOMINAL_VALUE] = 1.0
+    parameter_df.loc["par1", NOMINAL_VALUE] = "abc"
+    with pytest.raises(AssertionError, match=r"\{'par1': 'abc'\}"):
+        lint.check_parameter_df(df=parameter_df)
+
     # NOMINAL_VALUE column missing, but non-estimated parameter
     del parameter_df[NOMINAL_VALUE]
     with pytest.raises(AssertionError):
@@ -792,6 +867,29 @@ def test_lint_problem_placeholders_only_used_in_own_observable():
     assert any(
         "`observableParameter1_obs1` of observable `obs1` (model entity)"
         in str(call.args[0])
+        for call in error.call_args_list
+    )
+
+
+@pytest.mark.parametrize(
+    "column,value,expected",
+    [
+        (ESTIMATE, "abc", "Expected 0 or 1"),
+        (ESTIMATE, nan, "Expected 0 or 1"),
+        (LOWER_BOUND, "abc", "Expected numeric values in `lowerBound`"),
+        (UPPER_BOUND, "ten", "Expected numeric values in `upperBound`"),
+    ],
+)
+def test_lint_problem_invalid_parameter_values(column, value, expected):
+    """Invalid parameter table values are reported, not raised."""
+    problem = _placeholder_problem()
+    problem.parameter_df[column] = pd.Series(
+        [value], index=problem.parameter_df.index, dtype=object
+    )
+    with patch.object(lint.logger, "error") as error:
+        assert lint.lint_problem(problem) is True
+    assert any(
+        expected in str(call.args[0]) and "'p'" in str(call.args[0])
         for call in error.call_args_list
     )
 

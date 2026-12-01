@@ -568,14 +568,19 @@ def _apply_parameter_table(
     if parameter_df is None:
         return
 
-    for row in parameter_df.itertuples():
+    if fill_fixed_parameters and ESTIMATE in parameter_df:
+        is_fixed = ~parameters._is_estimated(parameter_df)
+    else:
+        is_fixed = pd.Series(False, index=parameter_df.index)
+
+    for row, fixed in zip(parameter_df.itertuples(), is_fixed, strict=True):
         if row.Index not in par_mapping:
             # The current parameter is not required for this condition
             continue
 
         scale = getattr(row, PARAMETER_SCALE, LIN)
         scale_mapping[row.Index] = scale
-        if fill_fixed_parameters and getattr(row, ESTIMATE) == 0:
+        if fixed:
             val = getattr(row, NOMINAL_VALUE)
             if scaled_parameters:
                 val = parameters.scale(val, scale)
@@ -606,11 +611,7 @@ def _apply_parameter_table(
                 else LIN
             )
 
-            if (
-                fill_fixed_parameters
-                and ESTIMATE in parameter_df
-                and parameter_df.loc[sim_par, ESTIMATE] == 0
-            ):
+            if is_fixed.get(sim_par, False):
                 val = parameter_df.loc[sim_par, NOMINAL_VALUE]
                 if scaled_parameters:
                     val = parameters.scale(val, scale)
