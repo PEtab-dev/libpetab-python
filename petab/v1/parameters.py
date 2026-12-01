@@ -1,5 +1,6 @@
 """Functions operating on the PEtab parameter table"""
 
+import numbers
 import warnings
 from collections import OrderedDict
 from collections.abc import Iterable, Sequence
