@@ -526,6 +526,25 @@ def test_measurement_table_from_df_nullable_dtypes():
     assert [m.noise_parameters for m in measurements] == [[sp.Integer(1)], []]
 
 
+def test_from_df_malformed_columns():
+    """Duplicate columns are rejected, rows without columns are not lost."""
+    df = pd.DataFrame(
+        [["p1", 0.0, 10.0, 1.0, True]],
+        columns=[
+            C.PARAMETER_ID,
+            C.LOWER_BOUND,
+            C.UPPER_BOUND,
+            C.NOMINAL_VALUE,
+            C.LOWER_BOUND,
+        ],
+    )
+    with pytest.raises(ValueError, match=f"Duplicate column.*{C.LOWER_BOUND}"):
+        ParameterTable.from_df(df)
+
+    with pytest.raises(ValidationError, match=C.PARAMETER_ID):
+        ParameterTable.from_df(pd.DataFrame(index=[0, 1]))
+
+
 def test_condition_table():
     assert ConditionTable().free_symbols == set()
 

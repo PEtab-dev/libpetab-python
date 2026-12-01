@@ -101,7 +101,14 @@ def _new_validation_context() -> dict:
 
 def _records(df: pd.DataFrame) -> list[dict]:
     """Like ``df.to_dict("records")``, but faster for large DataFrames."""
+    if not df.columns.is_unique:
+        duplicates = df.columns[df.columns.duplicated()].unique()
+        raise ValueError(
+            f"Duplicate column(s): {', '.join(map(str, duplicates))}"
+        )
     columns = list(df.columns)
+    if not columns:
+        return [{} for _ in range(len(df))]
 
     def to_list(series: pd.Series) -> list:
         if isinstance(series.dtype, np.dtype):
@@ -587,10 +594,7 @@ class ObservableTable(BaseTable[Observable]):
             return cls(**kwargs)
 
         df = get_observable_df(df.copy())
-        observables = [
-            Observable(**row.to_dict())
-            for _, row in _reset_index(df).iterrows()
-        ]
+        observables = [Observable(**row) for row in _records(_reset_index(df))]
         return cls(observables, **kwargs)
 
     def _to_df(self) -> pd.DataFrame:
@@ -1105,9 +1109,7 @@ class MappingTable(BaseTable[Mapping]):
         if df is None:
             return cls(**kwargs)
 
-        mappings = [
-            Mapping(**row.to_dict()) for _, row in _reset_index(df).iterrows()
-        ]
+        mappings = [Mapping(**row) for row in _records(_reset_index(df))]
         return cls(mappings, **kwargs)
 
     def _to_df(self) -> pd.DataFrame:
@@ -1330,10 +1332,7 @@ class ParameterTable(BaseTable[Parameter]):
         if df is None:
             return cls(**kwargs)
 
-        parameters = [
-            Parameter(**row.to_dict())
-            for _, row in _reset_index(df).iterrows()
-        ]
+        parameters = [Parameter(**row) for row in _records(_reset_index(df))]
 
         return cls(parameters, **kwargs)
 
