@@ -134,6 +134,28 @@ def test_get_condition_specific_models():
     check_model(condition_model)
 
 
+def test_get_model_for_condition_zero_values():
+    """Parameter values of 0 are applied, and rules for them are removed."""
+    model = SbmlModel.from_antimony(
+        "k_fixed = 5; k_est = 5; k_cond = 5; k_ia = 2 * 3;"
+        "x = 1; x' = -(k_fixed + k_est + k_cond + k_ia) * x"
+    )
+    problem = petab.Problem(model=model)
+    problem.add_condition("c1", k_cond=0.0)
+    problem.add_observable("obs", "x", noise_formula=1)
+    problem.add_measurement("obs", "c1", time=1.0, measurement=0.5)
+    problem.add_parameter("k_fixed", estimate=False, nominal_value=0.0)
+    problem.add_parameter("k_est", nominal_value=0.0, lb=0, ub=10)
+    problem.add_parameter("k_ia", estimate=False, nominal_value=0.0)
+
+    _, condition_model = petab.get_model_for_condition(problem, "c1")
+
+    for parameter_id in ("k_fixed", "k_est", "k_cond", "k_ia"):
+        assert condition_model.getParameter(parameter_id).getValue() == 0.0
+    assert condition_model.getNumInitialAssignments() == 0
+    assert condition_model.getParameter("x").getValue() == 1.0
+
+
 def test_sbml_model_get_referenced_ids():
     """Test that IDs referred to in any math or as a conversion factor are
     found, and IDs that are only defined are not."""

@@ -325,7 +325,7 @@ def get_model_for_condition(
 
     for parameter in sbml_model.getListOfParameters():
         new_value = get_param_value(parameter.getId())
-        if new_value:
+        if new_value is not None:
             parameter.setValue(new_value)
             # remove rules that would override that value
             remove_rules(parameter.getId())
