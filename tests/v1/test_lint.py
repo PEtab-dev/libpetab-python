@@ -477,7 +477,7 @@ def test_assert_parameter_bounds_are_numeric():
             index=["p_valid", "p_invalid"],
             dtype=object,
         )
-        for invalid in ("abc", "nan", True):
+        for invalid in ("abc", "nan", "1_0", 1 + 0j, True):
             df.loc["p_invalid", column] = invalid
             with pytest.raises(AssertionError, match=column) as excinfo:
                 lint.assert_parameter_bounds_are_numeric(df)

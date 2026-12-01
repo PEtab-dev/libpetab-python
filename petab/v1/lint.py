@@ -639,7 +639,7 @@ def assert_parameter_bounds_are_numeric(parameter_df: pd.DataFrame) -> None:
 def _assert_numeric_or_missing(df: pd.DataFrame, column: str) -> None:
     """Check that the values of a column are numeric or missing.
 
-    Numeric strings are accepted, see :func:`parameters._parse_float`.
+    Numeric strings are accepted, see :func:`parameters._parse_floats`.
     """
     values = df[column]
     present = values.notna() & ~values.isin([""])

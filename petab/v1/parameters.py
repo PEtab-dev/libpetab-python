@@ -1,6 +1,5 @@
 """Functions operating on the PEtab parameter table"""
 
-import numbers
 import warnings
 from collections import OrderedDict
 from collections.abc import Iterable, Sequence
@@ -134,55 +133,36 @@ def get_optimization_parameters(parameter_df: pd.DataFrame) -> list[str]:
     return list(parameter_df.index[_is_estimated(parameter_df)])
 
 
-def _parse_float(value) -> float:
-    """Convert a parameter table value to float.
+def _parse_floats(values: pd.Series, allow_bool: bool = False) -> pd.Series:
+    """Convert parameter table values to float.
 
-    Real numbers (except booleans) and strings accepted by :func:`float`
-    are converted. Anything else, including missing values, gives NaN.
-    """
-    if isinstance(value, str):
-        try:
-            return float(value)
-        except ValueError:
-            return np.nan
-    if isinstance(value, numbers.Real) and not isinstance(
-        value, bool | np.bool_
-    ):
-        return float(value)
-    return np.nan
-
-
-def _parse_floats(values: pd.Series) -> pd.Series:
-    """Convert parameter table values to float, see :func:`_parse_float`.
-
-    Returns a new series; ``values`` is not modified.
+    Real numbers and numeric strings are converted. Anything else,
+    including missing values, complex numbers, and booleans (unless
+    ``allow_bool`` is set), gives NaN. ``values`` is not modified.
     """
     if values.dtype.kind in "iuf":
         return values.astype(float)
-    return values.map(_parse_float).astype(float)
+    invalid = values.map(
+        lambda v: (
+            isinstance(v, complex)
+            or (not allow_bool and isinstance(v, bool | np.bool_))
+        )
+    )
+    return pd.to_numeric(values.mask(invalid), errors="coerce").astype(float)
 
 
 def _parse_estimate(values: pd.Series, allow_bool: bool = False) -> pd.Series:
     """Parse the values of the ``estimate`` column.
 
-    Accepted are integers and floats equal to 0 or 1, and the strings
-    ``"0"`` and ``"1"``. Booleans are only accepted if ``allow_bool`` is
-    set. Returns a new float series with 0, 1, or NaN for invalid values;
-    ``values`` is not modified.
+    Accepted are numbers equal to 0 or 1, and the strings ``"0"`` and
+    ``"1"``. Booleans are only accepted if ``allow_bool`` is set. Returns a
+    new float series with 0, 1, or NaN for invalid values.
     """
-
-    def parse(value) -> float:
-        if isinstance(value, str):
-            return {"0": 0.0, "1": 1.0}.get(value, np.nan)
-        if isinstance(value, bool | np.bool_):
-            return float(value) if allow_bool else np.nan
-        if isinstance(value, numbers.Real) and value in (0, 1):
-            return float(value)
-        return np.nan
-
-    if values.dtype.kind in "iuf":
-        return values.where(values.isin([0, 1])).astype(float)
-    return values.map(parse).astype(float)
+    result = _parse_floats(values, allow_bool)
+    if values.dtype.kind not in "iufb":
+        is_str = values.map(lambda v: isinstance(v, str))
+        result = result.mask(is_str & ~values.isin(["0", "1"]))
+    return result.where(result.isin([0, 1]))
 
 
 def _is_estimated(parameter_df: pd.DataFrame) -> pd.Series:
@@ -191,13 +171,8 @@ def _is_estimated(parameter_df: pd.DataFrame) -> pd.Series:
     See :func:`_parse_estimate` for the accepted values. Booleans, which
     are invalid, are still interpreted as 0 or 1 for backwards
     compatibility. Other invalid values count as not estimated.
-    ``parameter_df`` is not modified.
     """
-    values = parameter_df[ESTIMATE]
-    if isinstance(values.dtype, np.dtype) and values.dtype.kind in "iufb":
-        # fast path, equivalent to the general case
-        return values == 1
-    return _parse_estimate(values, allow_bool=True) == 1
+    return _parse_estimate(parameter_df[ESTIMATE], allow_bool=True) == 1
 
 
 def get_optimization_parameter_scaling(
