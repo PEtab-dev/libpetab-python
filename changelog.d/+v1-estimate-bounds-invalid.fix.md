@@ -7,4 +7,4 @@ booleans and other strings, such as `"1.0"`, are rejected.
 The `estimate` column is now interpreted consistently throughout
 `petab.v1`; previously, the string `"1"` was treated as not estimated by,
 e.g., `get_optimization_parameters`
-([#641](https://github.com/PEtab-dev/libpetab-python/issues/641))
+([#650](https://github.com/PEtab-dev/libpetab-python/pull/650))
