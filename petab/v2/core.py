@@ -8,7 +8,7 @@ import os
 import tempfile
 import traceback
 from abc import abstractmethod
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from enum import StrEnum
 from itertools import chain
 from math import nan
@@ -2020,20 +2020,29 @@ class Problem:
         *,
         used_ids: Collection[str],
         exclude: Collection[str] = (),
+        model_entity_checkers: Collection[Callable[[str], bool]] | None = None,
     ) -> str:
         """Like :meth:`get_unused_id`, but with precomputed used IDs.
 
         For generating many IDs, compute `used_ids` once via
         :meth:`_get_used_ids` and add the generated IDs to it.
+        Likewise, pass `model_entity_checkers` from
+        ``Model._get_model_entity_checker`` for all models.
         """
         if not is_valid_identifier(base):
             raise ValueError(f"`{base}' is not a valid identifier.")
+
+        if model_entity_checkers is None:
+            model_entity_checkers = [m.has_entity_with_id for m in self.models]
 
         def is_used(id_: str) -> bool:
             return (
                 id_ in used_ids
                 or id_ in exclude
-                or any(m.has_entity_with_id(id_) for m in self.models)
+                or any(
+                    is_model_entity(id_)
+                    for is_model_entity in model_entity_checkers
+                )
             )
 
         id_ = base

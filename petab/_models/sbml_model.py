@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import itertools
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 import libsbml
@@ -249,6 +249,16 @@ class SbmlModel(Model):
 
     def has_entity_with_id(self, entity_id) -> bool:
         return self.sbml_model.getElementBySId(entity_id) is not None
+
+    def _get_model_entity_checker(self) -> Callable[[str], bool]:
+        # `getElementBySId` scans the whole model, so it is only called for
+        #  IDs that occur in the model at all
+        ids = {
+            element.getIdAttribute()
+            for element in self.sbml_model.getListOfAllElements()
+            if element.isSetIdAttribute()
+        }
+        return lambda id_: id_ in ids and self.has_entity_with_id(id_)
 
     def get_valid_parameters_for_parameter_table(self) -> Iterable[str]:
         # All parameters except rule-targets
