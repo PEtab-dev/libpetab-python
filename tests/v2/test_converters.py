@@ -717,3 +717,32 @@ def test_time_in_target_value():
     assert {
         s.name for s in ia_expr.free_symbols if not isinstance(s, TimeSymbol)
     } == {"_petab_experiment_indicator_e1"}
+
+
+def test_resize_compartment_skips_assignment_rule_species():
+    """Resizing a compartment in an event doesn't create event assignments
+    for assignment rule targets."""
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony("""
+        compartment C = 1;
+        species B in C = 1;
+        species S_rule in C;
+        S_rule := 2 * B;
+        J: B -> ; 0.1 * B;
+    """)
+    problem.add_observable("obs_B", "B", noise_formula="1")
+    problem.add_condition("c_resize", C=2)
+    problem.add_experiment("e1", 0, "", 5, "c_resize")
+    problem.add_measurement(
+        "obs_B", experiment_id="e1", time=10, measurement=1
+    )
+
+    converted = ExperimentsToSbmlConverter(problem).convert()
+    sbml_model = converted.model.sbml_model
+
+    ev = sbml_model.getEvent("_petab_event_e1_1")
+    assert {ea.getVariable() for ea in ev.getListOfEventAssignments()} == {
+        "C",
+        "B",
+    }
+    assert converted.model.is_valid()
