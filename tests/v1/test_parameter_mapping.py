@@ -791,3 +791,77 @@ def test_parameter_table_replaces_initial_assignment():
                 problem.model.get_free_parameter_ids_with_values()
             ),
         )
+
+
+def test_nan_in_condition_table_uses_initial_assignment():
+    """NaN in the condition table maps a parameter to its model value,
+    taking initial assignments into account."""
+    model = SbmlModel.from_antimony(
+        """
+        k_base = 1.5
+        k_derived = k_base + 1
+        k_num = 2 * 3
+        k_plain = 4
+        x = 1
+        x' = -(k_derived + k_num + k_plain) * x
+        """
+    )
+    # stale `value` attributes must not be used
+    model.sbml_model.getParameter("k_derived").setValue(98)
+    model.sbml_model.getParameter("k_num").setValue(99)
+    problem = petab.Problem(model=model)
+    problem.add_condition("c1", k_derived=np.nan, k_num=np.nan, k_plain=np.nan)
+    problem.add_condition("c2", k_derived=1.0, k_num=2.0, k_plain=3.0)
+    problem.add_observable("obs", "x", noise_formula="1")
+    problem.add_measurement("obs", "c1", 1.0, 0.5)
+    problem.add_measurement("obs", "c2", 1.0, 0.5)
+    problem.add_parameter(
+        "k_base", nominal_value=1.5, scale=LIN, lb=0.1, ub=10
+    )
+
+    (_, par_map_c1, _, _), (_, par_map_c2, _, _) = (
+        problem.get_optimization_to_simulation_parameter_mapping()
+    )
+    # numeric initial assignment
+    assert par_map_c1["k_num"] == 6.0
+    # no initial assignment
+    assert par_map_c1["k_plain"] == 4.0
+    # non-numeric initial assignment: unmapped, so the assignment applies
+    assert "k_derived" not in par_map_c1
+    # non-NaN values are applied
+    assert par_map_c2["k_derived"] == 1.0
+    assert par_map_c2["k_num"] == 2.0
+    assert par_map_c2["k_plain"] == 3.0
+
+    _, sbml_model = petab.sbml.get_model_for_condition(problem, "c1")
+    assert sbml_model.getInitialAssignmentBySymbol("k_derived") is not None
+    assert sbml_model.getParameter("k_num").getValue() == 6.0
+    assert sbml_model.getParameter("k_plain").getValue() == 4.0
+
+    # without parameter table
+    problem_no_par = petab.Problem(
+        model=problem.model,
+        condition_df=problem.condition_df,
+        observable_df=problem.observable_df,
+        measurement_df=problem.measurement_df,
+    )
+    _, sbml_model = petab.sbml.get_model_for_condition(problem_no_par, "c1")
+    assert sbml_model.getInitialAssignmentBySymbol("k_derived") is not None
+    assert sbml_model.getParameter("k_num").getValue() == 6.0
+
+    # NaN for simulation of a parameter with a non-numeric initial
+    #  assignment, but a value for preequilibration
+    problem.measurement_df[PREEQUILIBRATION_CONDITION_ID] = ["c2", ""]
+    with pytest.raises(
+        ValueError, match="`k_derived` is mapped to `1.0` for preeq"
+    ):
+        problem.get_optimization_to_simulation_parameter_mapping()
+    # ... and vice versa
+    problem.measurement_df[PREEQUILIBRATION_CONDITION_ID] = ["", "c1"]
+    with pytest.raises(
+        ValueError, match="`k_derived` is mapped to `1.0` for simulation"
+    ):
+        problem.get_optimization_to_simulation_parameter_mapping()
+    # same value (here: unmapped) for both is fine
+    problem.measurement_df[PREEQUILIBRATION_CONDITION_ID] = ["c1", ""]
+    problem.get_optimization_to_simulation_parameter_mapping()
