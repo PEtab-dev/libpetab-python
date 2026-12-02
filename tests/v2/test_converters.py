@@ -1,5 +1,6 @@
 from math import inf
 
+import libsbml
 import pandas as pd
 import pytest
 import sympy as sp
@@ -7,6 +8,7 @@ from sbmlmath import sbml_math_to_sympy
 
 from petab.v2 import Change, Condition, Experiment, ExperimentPeriod, Problem
 from petab.v2.converters import ExperimentsToSbmlConverter
+from petab.v2.math import sympify_petab
 from petab.v2.models.sbml_model import SbmlModel
 
 
@@ -215,13 +217,15 @@ def test_condition_parameters_stay_in_conditions():
         "later_period",
         "expression",
         "initial_assignment",
-        "not_constant",
+        "rate_rule",
+        "event_assignment",
+        "algebraic_rule",
     ],
 )
 def test_condition_parameters_encoded_otherwise(case):
     """A parameter change that is not constant per experiment, or a parameter
-    that something else assigns or that is not constant, is still encoded in
-    the model."""
+    that something else in the model assigns, is still encoded in the
+    model."""
     ant_model = """
     species A = 1
     k = 3
@@ -230,10 +234,21 @@ def test_condition_parameters_encoded_otherwise(case):
     """
     if case == "initial_assignment":
         ant_model += "k = 2 * p\n"
-    elif case == "not_constant":
-        ant_model += "var k\n"
+    elif case == "rate_rule":
+        ant_model += "k' = p\n"
+    elif case == "event_assignment":
+        ant_model += "E1: at time > 1: k = 5\n"
     problem = Problem()
     problem.model = SbmlModel.from_antimony(ant_model)
+    if case == "event_assignment":
+        event = problem.model.sbml_model.getEvent("E1")
+        event.setUseValuesFromTriggerTime(False)
+    elif case == "algebraic_rule":
+        # k is determined by the algebraic rule `0 = k + A - 4`
+        sbml_model = problem.model.sbml_model
+        sbml_model.getParameter("k").setConstant(False)
+        rule = sbml_model.createAlgebraicRule()
+        rule.setMath(libsbml.parseL3Formula("k + A - 4"))
     problem.add_condition("c0", k="2 * p" if case == "expression" else 1)
     if case == "later_period":
         problem.add_condition("c1", k=2)
@@ -250,9 +265,37 @@ def test_condition_parameters_encoded_otherwise(case):
     assert _kept_changes(converted)["e0"] == [
         {"_petab_experiment_indicator_e0": 1.0}
     ]
-    assert sbml_model.getNumEvents() == int(case == "later_period")
+    assert sbml_model.getNumEvents() == int(case == "later_period") + int(
+        case == "event_assignment"
+    )
     # no condition sets A: it stays as it is
     assert sbml_model.getInitialAssignmentBySymbol("A") is None
+
+
+def test_condition_parameters_not_constant():
+    """A non-constant parameter that nothing in the model changes is a
+    condition parameter."""
+    ant_model = """
+    species A = 1
+    var k = 3
+    p = 2
+    R1: A -> ; k * A
+    # p is changed by a rule, but that doesn't affect k
+    p' = k
+    """
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony(ant_model)
+    assert problem.model.sbml_model.getParameter("k").getConstant() is False
+    problem.add_condition("c0", k=1)
+    problem.add_experiment("e0", 0, "c0")
+
+    converted = ExperimentsToSbmlConverter(problem).convert()
+    assert converted.validate().has_errors() is False
+    sbml_model = converted.model.sbml_model
+
+    assert sbml_model.getInitialAssignmentBySymbol("k") is None
+    assert sbml_model.getNumEvents() == 0
+    assert _kept_changes(converted)["e0"] == [{"k": 1.0}]
 
 
 @pytest.mark.parametrize(
@@ -373,6 +416,410 @@ def test_condition_parameters_preequilibration():
         {"_petab_experiment_indicator_e1": 1.0, "k": 2.0},
         {"_petab_experiment_indicator_e1": 1.0, "k": 2.0},
     ]
+
+
+def _assert_kept_values(
+    problem: Problem, experiment_id: str, expected: list[dict[str, str]]
+):
+    """Check the values of the changes left in the condition table for the
+    kept periods of an experiment, without the indicators."""
+    (experiment,) = (e for e in problem.experiments if e.id == experiment_id)
+    actual = [
+        {
+            change.target_id: change.target_value
+            for change in problem.get_changes_for_period(period)
+            if not change.target_id.startswith("_petab")
+        }
+        for period in experiment.sorted_periods
+    ]
+    assert [set(values) for values in actual] == [
+        set(values) for values in expected
+    ]
+    for actual_values, expected_values in zip(actual, expected, strict=True):
+        for target_id, value in expected_values.items():
+            assert (actual_values[target_id] - sympify_petab(value)).is_zero, (
+                target_id,
+                actual_values[target_id],
+                value,
+            )
+
+
+def test_keep_target():
+    """The changes of parameters selected by `keep_target` stay in the
+    condition table, with their effective values per kept period."""
+    ant_model = """
+    species A = 1
+    k1 = 1; k2 = 1; k3 = 1; k4 = 1
+    R1: A -> ; (k1 + k2 + k3) * k4 * A
+    """
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony(ant_model)
+    problem.add_parameter("theta", estimate=True, lb=0.1, ub=10)
+    # k1: only in the main period; k2: only in pre-equilibration;
+    #  k3: different values; k4: a problem parameter
+    problem.add_condition("c_preeq", k2=2, k3=3, k4="theta")
+    problem.add_condition("c_main", k1=4, k3=5)
+    problem.add_condition("c_no_preeq", k1=6, k4="2 * theta")
+    problem.add_condition("c_later", A=2)
+    problem.add_experiment("e_preeq", -inf, "c_preeq", 0, "c_main")
+    problem.add_experiment("e_no_preeq", 0, "c_no_preeq")
+    problem.add_experiment("e_none", -inf, [], 0, [])
+    problem.add_experiment("e_only_preeq", -inf, "c_preeq")
+    problem.add_experiment(
+        "e_later", -inf, "c_preeq", 0, "c_main", 5, "c_later"
+    )
+
+    keep = {"k1", "k2", "k3", "k4"}
+    converter = ExperimentsToSbmlConverter(
+        problem, keep_target=lambda target_id: target_id in keep
+    )
+    converted = converter.convert()
+    assert converted.validate().has_errors() is False
+    sbml_model = converted.model.sbml_model
+
+    # only the later change of A is encoded in the model
+    assert sbml_model.getNumEvents() == 1
+    assert sbml_model.getNumInitialAssignments() == 0
+    assert [
+        p.getId()
+        for p in sbml_model.getListOfParameters()
+        if p.getId().startswith("_petab_experiment_indicator_")
+    ] == ["_petab_experiment_indicator_e_later"]
+    _assert_kept_values(
+        converted, "e_only_preeq", [{"k2": "2", "k4": "theta", "k3": "3"}]
+    )
+    # the kept values of the first main period persist into later periods
+    _assert_kept_values(
+        converted,
+        "e_later",
+        [
+            {"k2": "2", "k4": "theta", "k3": "3"},
+            {"k2": "2", "k4": "theta", "k1": "4", "k3": "5"},
+        ],
+    )
+    # pre-equilibration values persist into the main period
+    _assert_kept_values(
+        converted,
+        "e_preeq",
+        [
+            {"k2": "2", "k4": "theta", "k3": "3"},
+            {"k2": "2", "k4": "theta", "k1": "4", "k3": "5"},
+        ],
+    )
+    _assert_kept_values(
+        converted, "e_no_preeq", [{"k1": "6", "k4": "2 * theta"}]
+    )
+    _assert_kept_values(converted, "e_none", [{}, {}])
+    # equal values are in the shared condition, the others in
+    #  period-specific ones
+    e_preeq = converted.experiments[0]
+    assert e_preeq.id == "e_preeq"
+    assert [period.condition_ids for period in e_preeq.sorted_periods] == [
+        [
+            "_petab_experiment_condition_e_preeq",
+            "_petab_preequilibration_on",
+            "_petab_preequilibration_condition_e_preeq",
+        ],
+        [
+            "_petab_experiment_condition_e_preeq",
+            "_petab_preequilibration_off",
+            "_petab_main_condition_e_preeq",
+        ],
+    ]
+    conditions = {
+        condition.id: {
+            change.target_id: change.target_value
+            for change in condition.changes
+        }
+        for condition in converted.conditions
+    }
+    for condition_id, expected in (
+        ("_petab_experiment_condition_e_preeq", {"k2": 2, "k4": "theta"}),
+        ("_petab_preequilibration_condition_e_preeq", {"k3": 3}),
+        ("_petab_main_condition_e_preeq", {"k1": 4, "k3": 5}),
+    ):
+        actual = conditions[condition_id]
+        assert set(actual) == set(expected), condition_id
+        for target_id, value in expected.items():
+            assert (actual[target_id] - sympify_petab(str(value))).is_zero, (
+                condition_id,
+                target_id,
+            )
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "not_selected",
+        "later_period",
+        "rate_rule",
+        "species",
+        "model_entity_value",
+        "referenced",
+        "referenced_rule",
+        "referenced_reaction",
+        "referenced_rate_of",
+        "referenced_rate_of_rate_rule",
+        "referenced_rate_of_compartment_rate_rule",
+        "referenced_rate_of_stoichiometry",
+        "referenced_compartment",
+        "referenced_algebraic",
+        "event_assigned_value",
+        "rule_assigned_value",
+        "algebraic_assigned_value",
+        "initially_assigned_value",
+        "initial_assignment_reads",
+        "initial_assignment_reads_rule",
+        "initial_assignment_reads_algebraic",
+        "initial_assignment_reads_reaction",
+        "initial_assignment_reads_rate_of",
+        "event_trigger_reads",
+        "delay_reads",
+        "compartment_size_reads",
+        "algebraic_compartment_size_reads",
+        "control",
+    ],
+)
+def test_keep_target_encoded_otherwise(case):
+    """Changes of parameters selected by `keep_target` are still encoded in
+    the model if keeping them is not possible.
+
+    Each case adds one reason (``control``: none).
+    """
+    ant_model = """
+    species A = 1
+    species B = 1
+    compartment C = 1
+    species S in C = 1
+    compartment D = 1
+    species T in D = 1
+    species U = 1
+    k = 1
+    q = 1
+    p = 1
+    x := k
+    D' = 0
+    R1: A -> ; q * A
+    R2: B -> ; k * B
+    R3: U -> ; U
+    """
+    rules = {
+        # z = rateOf(B), which depends on k via R2
+        "z": "rateOf(B)",
+        "y": "rateOf(p)",
+        "w": "rateOf(T)",
+        "v": "rateOf(U)",
+    }
+    if case == "delay_reads":
+        # would return the pre-equilibration value of k for some time
+        rules["d"] = "delay(x, 1)"
+    if case == "algebraic_assigned_value":
+        # rateOf must not refer to entities determined by algebraic rules
+        del rules["y"]
+    if case == "rate_rule":
+        ant_model += "k' = 0\n"
+    elif case == "referenced_rate_of_rate_rule":
+        ant_model += "p' = k\n"
+    elif case == "referenced_rate_of_compartment_rate_rule":
+        # rateOf(T) depends on dD/dt, since T is concentration-based
+        ant_model = ant_model.replace("D' = 0", "D' = k")
+    elif case in ("referenced_compartment", "compartment_size_reads"):
+        ant_model += "C := k\n"
+    elif case == "initial_assignment_reads":
+        # q is evaluated once, with the pre-equilibration value of k
+        ant_model += "q = 2 * k\n"
+    elif case == "initial_assignment_reads_rule":
+        ant_model += "q = 2 * x\n"
+    elif case == "event_trigger_reads":
+        # fires when k jumps, unless the main-period value is applied
+        #  without a trigger transition
+        ant_model += "E1: at k > 2.5: A = 0\n"
+    elif case == "event_assigned_value":
+        # fires during pre-equilibration, so the main-period value of k
+        #  is not the nominal value of p
+        ant_model += "E2: at A < 0.5: p = 5\n"
+    elif case == "rule_assigned_value":
+        ant_model += "p' = 1\n"
+    elif case == "initially_assigned_value":
+        ant_model += "p = 2 * q\n"
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony(ant_model)
+    sbml_model = problem.model.sbml_model
+    for variable, formula in rules.items():
+        parameter = sbml_model.createParameter()
+        parameter.setId(variable)
+        parameter.setConstant(False)
+        rule = sbml_model.createAssignmentRule()
+        rule.setVariable(variable)
+        rule.setMath(libsbml.parseL3Formula(formula))
+    if case.endswith("_algebraic"):
+        # 0 = u - k determines u
+        parameter = sbml_model.createParameter()
+        parameter.setId("u")
+        parameter.setConstant(False)
+        parameter.setValue(1)
+        rule = sbml_model.createAlgebraicRule()
+        rule.setMath(libsbml.parseL3Formula("u - k"))
+    if case == "algebraic_assigned_value":
+        # 0 = p - A determines p
+        sbml_model.getParameter("p").setConstant(False)
+        rule = sbml_model.createAlgebraicRule()
+        rule.setMath(libsbml.parseL3Formula("p - A"))
+    if case == "algebraic_compartment_size_reads":
+        # 0 = C - k determines the size of C
+        sbml_model.getCompartment("C").setConstant(False)
+        rule = sbml_model.createAlgebraicRule()
+        rule.setMath(libsbml.parseL3Formula("C - k"))
+    if case == "initial_assignment_reads_algebraic":
+        ia = sbml_model.createInitialAssignment()
+        ia.setSymbol("q")
+        ia.setMath(libsbml.parseL3Formula("2 * u"))
+    for event_id in ("E1", "E2"):
+        if event := sbml_model.getEvent(event_id):
+            event.setUseValuesFromTriggerTime(False)
+    if case == "referenced_rate_of_stoichiometry":
+        # rateOf(U) depends on k via the stoichiometry of U in R3
+        reference = sbml_model.getReaction("R3").getReactant(0)
+        reference.setId("sr")
+        reference.setConstant(False)
+        rule = sbml_model.createAssignmentRule()
+        rule.setVariable("sr")
+        rule.setMath(libsbml.parseL3Formula("k"))
+    if case in (
+        "initial_assignment_reads_reaction",
+        "initial_assignment_reads_rate_of",
+    ):
+        ia = sbml_model.createInitialAssignment()
+        ia.setSymbol("q")
+        ia.setMath(
+            libsbml.parseL3Formula(
+                "R2" if case.endswith("reaction") else "rateOf(B)"
+            )
+        )
+    target = "A" if case == "species" else "k"
+    problem.add_condition("c_preeq", **{target: 2})
+    # equal values for the `referenced*` cases, so that the jump-related
+    #  checks don't apply
+    main_value = 2.0 if case.startswith("referenced") else 3
+    if case.endswith("_assigned_value"):
+        # p is in the parameter table, but the model changes it
+        main_value = "p"
+        problem.add_parameter("p", estimate=False, nominal_value=1)
+    main_changes = {
+        target: "A" if case == "model_entity_value" else main_value
+    }
+    if case.startswith("referenced"):
+        # the event at the start of the main period reads k, directly or
+        #  indirectly, with its pre-equilibration value
+        main_changes["q"] = {
+            "referenced": "k",
+            "referenced_rule": "x",
+            "referenced_reaction": "R2",
+            "referenced_rate_of": "z",
+            "referenced_rate_of_rate_rule": "y",
+            "referenced_rate_of_compartment_rate_rule": "w",
+            "referenced_rate_of_stoichiometry": "v",
+            "referenced_compartment": "S",
+            "referenced_algebraic": "u",
+        }[case]
+    problem.add_condition("c_main", **main_changes)
+    problem.add_experiment("e1", -inf, "c_preeq", 0, "c_main")
+    if case == "later_period":
+        problem.add_condition("c_later", k=4)
+        problem.add_experiment("e2", 0, "c_main", 5, "c_later")
+
+    assert problem.validate().has_errors() is False
+    keep = set() if case == "not_selected" else {"A", "k"}
+    converted = ExperimentsToSbmlConverter(
+        problem, keep_target=lambda target_id: target_id in keep
+    ).convert()
+    if case != "rule_assigned_value":
+        # Otherwise, lint rejects the rule target p in the parameter table,
+        #  since no condition refers to it anymore.
+        assert converted.validate().has_errors() is False
+
+    kept = target in {
+        change.target_id
+        for condition in converted.conditions
+        for change in condition.changes
+    }
+    sbml_model = converted.model.sbml_model
+    encoded = target in {
+        event_assignment.getVariable()
+        for event in sbml_model.getListOfEvents()
+        for event_assignment in event.getListOfEventAssignments()
+    }
+    assert (kept, encoded) == (
+        (True, False) if case == "control" else (False, True)
+    )
+
+
+@pytest.mark.parametrize(
+    "element",
+    ["algebraic_rule", "assignment_rule", "initial_assignment", "rate_rule"],
+)
+@pytest.mark.parametrize("keep_target", [False, True])
+def test_unset_math(element, keep_target):
+    """Rules and initial assignments without math (allowed in SBML L3V2)
+    are ignored."""
+    ant_model = """
+    species A = 1
+    k = 1
+    var u = 1
+    var x = 1
+    q = 1
+    R1: A -> ; k * A
+    """
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony(ant_model)
+    sbml_model = problem.model.sbml_model
+    if element == "algebraic_rule":
+        sbml_model.createAlgebraicRule()
+    elif element == "assignment_rule":
+        sbml_model.createAssignmentRule().setVariable("x")
+    elif element == "initial_assignment":
+        sbml_model.createInitialAssignment().setSymbol("q")
+    elif element == "rate_rule":
+        sbml_model.createRateRule().setVariable("u")
+        rule = sbml_model.createAssignmentRule()
+        rule.setVariable("x")
+        rule.setMath(libsbml.parseL3Formula("rateOf(u)"))
+    problem.add_condition("c_preeq", k=2)
+    problem.add_condition("c_main", k=3)
+    problem.add_experiment("e1", -inf, "c_preeq", 0, "c_main")
+
+    converted = ExperimentsToSbmlConverter(
+        problem,
+        keep_target=(lambda target_id: target_id == "k")
+        if keep_target
+        else None,
+    ).convert()
+    if keep_target:
+        _assert_kept_values(converted, "e1", [{"k": "2"}, {"k": "3"}])
+
+
+def test_keep_target_initial_assignment_reads_equal_values():
+    """A parameter that an initial assignment reads is kept if its value
+    is the same in the pre-equilibration and the main period."""
+    ant_model = """
+    species A = 1
+    k = 1
+    q = 1
+    q = 2 * k
+    R1: A -> ; q * A
+    """
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony(ant_model)
+    problem.add_condition("c_preeq", k=2)
+    problem.add_condition("c_main", k=2.0)
+    problem.add_experiment("e1", -inf, "c_preeq", 0, "c_main")
+
+    converted = ExperimentsToSbmlConverter(
+        problem, keep_target=lambda target_id: target_id == "k"
+    ).convert()
+    assert converted.validate().has_errors() is False
+    assert converted.model.sbml_model.getNumEvents() == 0
+    _assert_kept_values(converted, "e1", [{"k": "2"}, {"k": "2"}])
 
 
 def test_no_event_for_period_without_changes():

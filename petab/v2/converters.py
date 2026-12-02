@@ -5,11 +5,19 @@ from __future__ import annotations
 import logging
 import math
 import warnings
+from collections.abc import Callable
 from copy import deepcopy
 
 import libsbml
 import sympy as sp
-from sbmlmath import CSymbol, TimeSymbol, sbml_math_to_sympy, set_math
+from sbmlmath import (
+    CSymbol,
+    Delay,
+    RateOf,
+    TimeSymbol,
+    sbml_math_to_sympy,
+    set_math,
+)
 
 from .assignments_to_experiments import (
     DEFAULT_EXPERIMENT_ID,
@@ -83,13 +91,17 @@ class ExperimentsToSbmlConverter:
     and one period with a finite start time. The associated changes with
     these periods are only the pre-equilibration indicator
     (if necessary), the experiment indicator parameter (if the experiment
-    has any changes encoded in the model), and the changes that set
-    *condition parameters*.
+    has any changes encoded in the model), the changes that set
+    *condition parameters*, and the changes of the parameters selected by
+    ``keep_target`` (see :meth:`__init__`).
 
-    A condition parameter is a constant (``constant="true"``) SBML parameter
-    without an initial assignment, that is neither in the parameter table
-    nor in the mapping table, nor an observable or noise placeholder, and
-    that is changed only in the first period of an experiment, and only to
+    A condition parameter is an SBML parameter that nothing in the model
+    changes, i.e., that is either constant (``constant="true"``), or not
+    the target of any rule or event assignment and not referenced by any
+    algebraic rule. It must not have an initial assignment, must neither be
+    in the parameter table nor in the mapping table, nor be an observable or
+    noise placeholder, and must be changed only in the first period of an
+    experiment (the pre-equilibration period, if there is one), and only to
     numbers.
     Its value is constant per experiment, like a column of a PEtab v1
     condition table, so its changes are kept as conditions of the first
@@ -109,8 +121,9 @@ class ExperimentsToSbmlConverter:
     number only if that compartment is constant, has a size, has no initial
     assignment and is not changed by any condition.
 
-    Changes of non-constant parameters and species are always encoded in the
-    model.
+    Changes of other parameters, of non-constant species, and of
+    compartments are encoded in the model, unless they are selected by
+    ``keep_target`` (see :meth:`__init__`).
     """
 
     #: Prefix of the parameters that hold the initial value of a species
@@ -130,7 +143,10 @@ class ExperimentsToSbmlConverter:
     CONDITION_ID_PREEQ_OFF = "_petab_preequilibration_off"
 
     def __init__(
-        self, problem: Problem, default_priority: float | None = None
+        self,
+        problem: Problem,
+        default_priority: float | None = None,
+        keep_target: Callable[[str], bool] | None = None,
     ):
         """Initialize the converter.
 
@@ -151,6 +167,53 @@ class ExperimentsToSbmlConverter:
             random order.
             If ``None``, a priority is only assigned automatically if exactly
             one pre-existing event has no priority.
+        :param keep_target: Selects further SBML parameters whose changes
+            are kept in the condition table.
+
+            This is for tools that can apply more changes than those of
+            condition parameters (see the class docstring), e.g., different
+            values in pre-equilibration and main period, or values that
+            refer to problem parameters.
+            A parameter for which this returns ``True`` is kept if
+
+            * nothing in the model or the PEtab problem assigns it, as for
+              condition parameters (e.g., rules, events, initial
+              assignments, the parameter or mapping table),
+            * it is changed only in the pre-equilibration period and the
+              first main period of any experiment, and only to values that
+              depend on nothing but parameters of the parameter table that
+              the model doesn't change (by rules, events, or initial
+              assignments),
+            * no value of a change that is encoded in the model depends on
+              it, and
+            * if its value differs between the pre-equilibration and the main
+              period of any experiment: no initial assignment, no event
+              trigger, no argument of ``delay``, and no size of a
+              compartment that contains concentration-based species depends
+              on it.
+              Encoded in the model, the value would jump at the start of the
+              main period, which may re-evaluate an initial assignment
+              (tools may implement initial assignments of parameters as
+              functions of the parameters they read), trigger an event,
+              change delayed values, or change species concentrations,
+              depending on how the tool applies the main-period value.
+
+            Dependencies are followed through assignment rules, algebraic
+            rules, reaction rates, ``rateOf``, and compartment sizes of
+            concentration-based species. They are checked conservatively,
+            across all experiments and periods.
+
+            For each experiment and kept period, its effective value is
+            written to the condition table, i.e., a value set in the
+            pre-equilibration period persists into the main period.
+            Values that are equal in both periods are written to the
+            experiment's condition that both periods share, others to
+            ``_petab_preequilibration_condition_<experiment ID>`` and
+            ``_petab_main_condition_<experiment ID>``.
+            The values are kept as they are. The tool is responsible for
+            evaluating them, and for applying a main-period value at the
+            start of the main period without re-evaluating initial
+            assignments.
         """
         if len(problem.models) > 1:
             #  https://github.com/PEtab-dev/libpetab-python/issues/392
@@ -176,9 +239,22 @@ class ExperimentsToSbmlConverter:
         self._condition_parameters: set[str] = set()
         # species ID -> its initial value, for the species among them
         self._initial_values: dict[str, float] = {}
-        # experiment ID -> the changes of its kept periods: the experiment
-        #  indicator (if needed) and the changes of condition parameters
+        # experiment ID -> the changes shared by its kept periods: the
+        #  experiment indicator (if needed), the changes of condition
+        #  parameters, and the changes of the targets selected by
+        #  `keep_target` that are equal in both kept periods
         self._experiment_changes: dict[str, list[Change]] = {}
+        # The parameters selected by `keep_target` whose changes stay in
+        #  the condition table. Set by `convert`.
+        self._keep_target = keep_target
+        self._kept_targets: set[str] = set()
+        # condition ID -> changes, for the period-specific conditions of
+        #  kept targets
+        self._period_changes: dict[str, list[Change]] = {}
+        # see `_get_dependencies`
+        self._dependency_definitions: dict[str, set[str]] | None = None
+        # see `_get_changes_for_period`
+        self._condition_changes: dict[str, list[Change]] | None = None
 
         # The maximum event priority that was found in the unprocessed model.
         self._max_event_priority = None
@@ -191,6 +267,16 @@ class ExperimentsToSbmlConverter:
     def _get_experiment_indicator_condition_id(experiment_id: str) -> str:
         """Get the condition ID for the experiment indicator parameter."""
         return f"_petab_experiment_condition_{experiment_id}"
+
+    @staticmethod
+    def _get_period_condition_id(
+        experiment_id: str, is_preequilibration: bool
+    ) -> str:
+        """Get the ID of the condition with the period-specific values of
+        the targets selected by `keep_target`."""
+        if is_preequilibration:
+            return f"_petab_preequilibration_condition_{experiment_id}"
+        return f"_petab_main_condition_{experiment_id}"
 
     def _preprocess(self) -> None:
         """Check whether we can handle the given problem and store some model
@@ -349,7 +435,9 @@ class ExperimentsToSbmlConverter:
 
         :return: The converted PEtab problem.
         """
-        self._condition_parameters = self._get_condition_parameters()
+        unassigned = self._get_unassigned_entities()
+        self._condition_parameters = self._get_condition_parameters(unassigned)
+        self._kept_targets = self._get_kept_targets(unassigned)
         self._add_initial_value_parameters()
 
         self._add_preequilibration_indicator()
@@ -371,20 +459,19 @@ class ExperimentsToSbmlConverter:
 
         return self._new_problem
 
-    def _get_condition_parameters(self) -> set[str]:
-        """IDs of the parameters whose changes stay in the condition table.
+    def _get_unassigned_entities(self) -> set[str]:
+        """IDs of the parameters and constant species that nothing in the
+        model or the PEtab problem assigns.
 
-        See the class docstring for the criteria.
+        That is, constant parameters and species, and non-constant
+        parameters that are not the target of any rule or event assignment
+        and not referenced by any algebraic rule, without initial assignment,
+        that are not in the parameter or mapping table and not an observable
+        or noise placeholder.
         """
         model = self._model
         problem = self._new_problem
 
-        # Parameters, species and compartments qualify only if they are
-        #  constant. SBML does not allow rules or event assignments for
-        #  constant entities, but initial assignments.
-        initially_assigned = {
-            ia.getSymbol() for ia in model.getListOfInitialAssignments()
-        }
         used_by_problem = {parameter.id for parameter in problem.parameters}
         for mapping in problem.mappings:
             used_by_problem.add(mapping.petab_id)
@@ -399,24 +486,76 @@ class ExperimentsToSbmlConverter:
                 )
             }
 
-        candidates = {
+        # Non-constant parameters qualify if nothing in the model changes
+        #  them.
+        assigned = self._get_assigned_entities()
+
+        # Constant parameters and species qualify, since SBML does not allow
+        #  rules or event assignments for constant entities. All of them may
+        #  have initial assignments.
+        initially_assigned = {
+            ia.getSymbol() for ia in model.getListOfInitialAssignments()
+        }
+        unassigned = {
             element.getId()
             for element in (
                 *model.getListOfParameters(),
                 *model.getListOfSpecies(),
             )
             if element.getConstant()
-        } - (initially_assigned | used_by_problem)
+        } | {
+            parameter.getId()
+            for parameter in model.getListOfParameters()
+            if parameter.getId() not in assigned
+        }
+        return unassigned - (initially_assigned | used_by_problem)
+
+    def _get_assigned_entities(self) -> set[str]:
+        """IDs of the entities that the model may change during simulation.
+
+        That is, targets of rules and event assignments, and all entities an
+        algebraic rule refers to, since it may determine any non-constant
+        one of them.
+        """
+        model = self._model
+        assigned = {
+            rule.getVariable()
+            for rule in model.getListOfRules()
+            if not rule.isAlgebraic()
+        } | {
+            event_assignment.getVariable()
+            for event in model.getListOfEvents()
+            for event_assignment in event.getListOfEventAssignments()
+        }
+        for rule in model.getListOfRules():
+            if rule.isAlgebraic() and rule.isSetMath():
+                assigned |= {
+                    str(symbol)
+                    for symbol in sbml_math_to_sympy(rule).free_symbols
+                }
+        return assigned
+
+    def _get_condition_parameters(self, unassigned: set[str]) -> set[str]:
+        """IDs of the parameters whose changes stay in the condition table.
+
+        See the class docstring for the criteria.
+
+        :param unassigned: The result of :meth:`_get_unassigned_entities`.
+        """
+        model = self._model
+        problem = self._new_problem
+        initially_assigned = {
+            ia.getSymbol() for ia in model.getListOfInitialAssignments()
+        }
+        candidates = set(unassigned)
 
         targets = set()
         for experiment in problem.experiments:
             for i_period, period in enumerate(experiment.sorted_periods):
-                if self._array_data_condition_ids and set(
-                    period.condition_ids
-                ).issubset(self._array_data_condition_ids):
+                if self._is_array_data_period(period):
                     # set by array data, not converted
                     continue
-                for change in problem.get_changes_for_period(period):
+                for change in self._get_changes_for_period(period):
                     targets.add(change.target_id)
                     if change.target_id in candidates and (
                         i_period > 0 or not change.target_value.is_number
@@ -474,6 +613,282 @@ class ExperimentsToSbmlConverter:
         if target_id in self._initial_values:
             return f"{self.INITIAL_VALUE_PREFIX}{target_id}"
         return target_id
+
+    def _is_array_data_period(self, period: ExperimentPeriod) -> bool:
+        """Whether the period's conditions are set by array data, which
+        are not converted."""
+        return bool(self._array_data_condition_ids) and set(
+            period.condition_ids
+        ).issubset(self._array_data_condition_ids)
+
+    def _kept_period_values(
+        self, experiment: Experiment, target_ids: set[str]
+    ) -> tuple[dict[str, sp.Basic] | None, dict[str, sp.Basic] | None]:
+        """The effective values of the given targets in the
+        pre-equilibration period and in the first main period of an
+        experiment.
+
+        :return: The values for the pre-equilibration period (``None`` if
+            there is none) and for the first main period (``None`` if there
+            is none). Values set in the pre-equilibration period persist
+            into the main period.
+        """
+        preeq_values = {} if experiment.has_preequilibration else None
+        main_values = None
+        for i_period, period in enumerate(experiment.sorted_periods):
+            if i_period > int(experiment.has_preequilibration):
+                break
+            values = {}
+            if not self._is_array_data_period(period):
+                for change in self._get_changes_for_period(period):
+                    if change.target_id in target_ids:
+                        values[change.target_id] = change.target_value
+            if period.is_preequilibration:
+                preeq_values = values
+            else:
+                main_values = {**(preeq_values or {}), **values}
+        return preeq_values, main_values
+
+    @staticmethod
+    def _values_equal(a: sp.Basic | None, b: sp.Basic | None) -> bool:
+        """Whether two target values are equal (``None``: not set)."""
+        if a is None or b is None:
+            return a is b
+        return a == b or (a - b).is_zero is True
+
+    def _get_changes_for_period(
+        self, period: ExperimentPeriod
+    ) -> list[Change]:
+        """Get the changes of all conditions of the given period.
+
+        Like :meth:`Problem.get_changes_for_period`, but with a cached
+        condition lookup, since there may be many conditions.
+        """
+        if self._condition_changes is None:
+            self._condition_changes = {
+                condition.id: condition.changes
+                for condition in self._new_problem.conditions
+            }
+        return [
+            change
+            for condition_id in period.condition_ids
+            for change in self._condition_changes[condition_id]
+        ]
+
+    def _get_math_dependencies(self, expr: sp.Basic) -> set[str]:
+        """IDs of the entities that an SBML math expression reads, including,
+        for ``rateOf(x)``, the entities that determine the rate of ``x``."""
+        model = self._model
+        dependencies = {str(symbol) for symbol in expr.free_symbols}
+        for rate_of in expr.atoms(sp.Function):
+            # `sbml_math_to_sympy` may return `rateOf` as undefined function
+            if not (
+                isinstance(rate_of, RateOf)
+                or getattr(rate_of.func, "__name__", None) == "rateOf"
+            ):
+                continue
+            entity_id = str(rate_of.args[0])
+            if (rule := model.getRateRuleByVariable(entity_id)) is not None:
+                dependencies |= self._get_element_dependencies(rule)
+            if (species := model.getSpecies(entity_id)) is not None:
+                # the rate of a concentration depends on the rate of the
+                #  compartment size; conversion factors scale reaction rates
+                compartment_id = species.getCompartment()
+                dependencies.add(compartment_id)
+                if (
+                    rule := model.getRateRuleByVariable(compartment_id)
+                ) is not None:
+                    dependencies |= self._get_element_dependencies(rule)
+                for owner in (species, model):
+                    if owner.isSetConversionFactor():
+                        dependencies.add(owner.getConversionFactor())
+                for reaction in model.getListOfReactions():
+                    for reference in (
+                        *reaction.getListOfReactants(),
+                        *reaction.getListOfProducts(),
+                    ):
+                        if reference.getSpecies() == entity_id:
+                            dependencies.add(reaction.getId())
+                            if reference.isSetId():
+                                dependencies.add(reference.getId())
+        return dependencies
+
+    def _get_element_dependencies(self, element: libsbml.SBase) -> set[str]:
+        """Like :meth:`_get_math_dependencies`, for the math of an SBML
+        element, which may be unset."""
+        if not element.isSetMath():
+            return set()
+        return self._get_math_dependencies(sbml_math_to_sympy(element))
+
+    def _get_dependencies(self, entity_ids: set[str]) -> set[str]:
+        """The given entities and the IDs of all entities their values
+        depend on, via assignment rules, algebraic rules, reaction rates
+        (reaction IDs), ``rateOf``, and compartment sizes (for
+        concentration-based species).
+        """
+        if (definitions := self._dependency_definitions) is None:
+            model = self._model
+            definitions = {}
+            for rule in model.getListOfRules():
+                if rule.isAssignment():
+                    definitions.setdefault(rule.getVariable(), set()).update(
+                        self._get_element_dependencies(rule)
+                    )
+            for reaction in model.getListOfReactions():
+                if (
+                    reaction.isSetKineticLaw()
+                    and reaction.getKineticLaw().isSetMath()
+                ):
+                    definitions.setdefault(reaction.getId(), set()).update(
+                        self._get_math_dependencies(
+                            sbml_math_to_sympy(reaction.getKineticLaw())
+                        )
+                    )
+            # an algebraic rule may determine any non-constant entity it
+            #  refers to, from all others
+            for rule in model.getListOfRules():
+                if rule.isAlgebraic():
+                    symbols = self._get_element_dependencies(rule)
+                    for symbol in symbols:
+                        definitions.setdefault(symbol, set()).update(symbols)
+            for species in model.getListOfSpecies():
+                if not species.getHasOnlySubstanceUnits():
+                    definitions.setdefault(species.getId(), set()).add(
+                        species.getCompartment()
+                    )
+            self._dependency_definitions = definitions
+        dependencies = set()
+        to_visit = list(entity_ids)
+        while to_visit:
+            if (entity_id := to_visit.pop()) in dependencies:
+                continue
+            dependencies.add(entity_id)
+            to_visit.extend(definitions.get(entity_id, ()))
+        return dependencies
+
+    def _get_kept_targets(self, unassigned: set[str]) -> set[str]:
+        """IDs of the parameters selected by `keep_target` whose changes
+        stay in the condition table.
+
+        See the documentation of `keep_target` in :meth:`__init__` for the
+        criteria.
+
+        :param unassigned: The result of :meth:`_get_unassigned_entities`.
+        """
+        if self._keep_target is None:
+            return set()
+
+        model = self._model
+        problem = self._new_problem
+        changes = [
+            (experiment, i_period, change)
+            for experiment in problem.experiments
+            for i_period, period in enumerate(experiment.sorted_periods)
+            if not self._is_array_data_period(period)
+            for change in self._get_changes_for_period(period)
+        ]
+        candidates = {
+            target_id
+            for target_id in {change.target_id for _, _, change in changes}
+            if target_id in unassigned
+            and target_id not in self._condition_parameters
+            and model.getParameter(target_id) is not None
+            and self._keep_target(target_id)
+        }
+
+        # only changed in the pre-equilibration and the first main period,
+        #  to values that only depend on parameters of the parameter table
+        #  that the model doesn't change or initialize
+        constant_ids = {
+            parameter.getId()
+            for parameter in model.getListOfParameters()
+            if parameter.getConstant()
+        }
+        static_parameter_ids = (
+            {parameter.id for parameter in problem.parameters}
+            - (self._get_assigned_entities() - constant_ids)
+            - {ia.getSymbol() for ia in model.getListOfInitialAssignments()}
+        )
+        for experiment, i_period, change in changes:
+            if change.target_id in candidates and (
+                i_period > int(experiment.has_preequilibration)
+                or {str(symbol) for symbol in change.target_value.free_symbols}
+                - static_parameter_ids
+            ):
+                candidates.discard(change.target_id)
+        if not candidates:
+            return set()
+
+        # A value that differs between the periods jumps at the start of the
+        #  main period. Where that matters, the result would depend on how
+        #  the tool applies the main-period value: initial assignments are
+        #  evaluated once, with the values of the first period (tools may
+        #  implement initial assignments of parameters as functions of the
+        #  parameters they read); event triggers may change; a jump of a
+        #  compartment size conserves the amounts of its species.
+        differing = set()
+        for experiment in problem.experiments:
+            preeq_values, main_values = self._kept_period_values(
+                experiment, candidates
+            )
+            if preeq_values is None or main_values is None:
+                continue
+            differing |= {
+                target_id
+                for target_id in main_values
+                if not self._values_equal(
+                    preeq_values.get(target_id), main_values[target_id]
+                )
+            }
+        if differing:
+            # Initial assignments of other entities don't need to be followed:
+            #  all symbols they read are already included.
+            jump_sensitive = {
+                entity_id
+                for element in (
+                    *model.getListOfInitialAssignments(),
+                    *(
+                        event.getTrigger()
+                        for event in model.getListOfEvents()
+                        if event.isSetTrigger()
+                    ),
+                )
+                for entity_id in self._get_element_dependencies(element)
+            }
+            # sizes of compartments with concentration-based species, as far
+            #  as determined by assignment or algebraic rules
+            jump_sensitive |= {
+                species.getCompartment()
+                for species in model.getListOfSpecies()
+                if not species.getHasOnlySubstanceUnits()
+            }
+            # arguments of `delay`, which would return pre-jump values after
+            #  the jump
+            jump_sensitive |= {
+                str(symbol)
+                for element in model.getListOfAllElements()
+                if hasattr(element, "isSetMath") and element.isSetMath()
+                for delay_ in sbml_math_to_sympy(element).atoms(sp.Function)
+                if isinstance(delay_.func, Delay)
+                for symbol in delay_.free_symbols
+            }
+            candidates -= differing & self._get_dependencies(jump_sensitive)
+
+        # Values of changes encoded in the model must not depend on how the
+        #  tool applies the kept changes. A single pass is sufficient: the
+        #  values of the candidates' changes only depend on parameters of
+        #  the parameter table, which are never candidates, so encoding a
+        #  candidate doesn't make further candidates referenced.
+        kept = candidates | self._condition_parameters
+        referenced = self._get_dependencies(
+            {
+                str(symbol)
+                for _, _, change in changes
+                if change.target_id not in kept
+                for symbol in change.target_value.free_symbols
+            }
+        )
+        return candidates - referenced
 
     def _convert_experiment(
         self,
@@ -536,9 +951,7 @@ class ExperimentsToSbmlConverter:
                 continue
 
             # Skip if condition ids are set by array data
-            if self._array_data_condition_ids and set(
-                period.condition_ids
-            ).issubset(self._array_data_condition_ids):
+            if self._is_array_data_period(period):
                 continue
 
             # Encode the period changes in the SBML model as events
@@ -550,9 +963,15 @@ class ExperimentsToSbmlConverter:
             #  Additionally, tools that don't support events can still handle
             #  single-period experiments.
             #  Changes of condition parameters are kept as conditions
-            #  instead (see the class docstring).
+            #  instead (see the class docstring), and so are the changes of
+            #  the targets selected by `keep_target`, which are added below.
+            changes = [
+                change
+                for change in self._get_changes_for_period(period)
+                if change.target_id not in self._kept_targets
+            ]
             if i_period == 0:
-                for change in self._new_problem.get_changes_for_period(period):
+                for change in changes:
                     if change.target_id in self._condition_parameters:
                         kept_changes.append(
                             Change(
@@ -571,7 +990,7 @@ class ExperimentsToSbmlConverter:
                             _petab_to_sbml_math(change.target_value),
                         )
                     )
-            elif changes := self._new_problem.get_changes_for_period(period):
+            elif changes:
                 use_indicator()
                 ev = self._create_period_start_event(
                     experiment=experiment,
@@ -583,8 +1002,41 @@ class ExperimentsToSbmlConverter:
         if len(kept_periods) > 2:
             raise AssertionError("Expected at most two periods to be kept.")
 
-        # add conditions that set the indicator parameters and the
-        #  condition parameters
+        # The effective values of the targets selected by `keep_target`:
+        #  values that are equal in both kept periods go to the condition
+        #  that both periods share, others to period-specific conditions.
+        preeq_values, main_values = (
+            self._kept_period_values(experiment, self._kept_targets)
+            if self._kept_targets
+            else (None, None)
+        )
+        preeq_changes: list[Change] = []
+        main_changes: list[Change] = []
+        if preeq_values is None or main_values is None:
+            values = main_values if preeq_values is None else preeq_values
+            kept_changes.extend(
+                Change(target_id=target_id, target_value=values[target_id])
+                for target_id in sorted(values or {})
+            )
+        else:
+            for target_id in sorted(main_values):
+                preeq_value = preeq_values.get(target_id)
+                main_value = main_values[target_id]
+                if self._values_equal(preeq_value, main_value):
+                    kept_changes.append(
+                        Change(target_id=target_id, target_value=main_value)
+                    )
+                    continue
+                if preeq_value is not None:
+                    preeq_changes.append(
+                        Change(target_id=target_id, target_value=preeq_value)
+                    )
+                main_changes.append(
+                    Change(target_id=target_id, target_value=main_value)
+                )
+
+        # add conditions that set the indicator parameters, the condition
+        #  parameters and the targets selected by `keep_target`
         changes = self._experiment_changes[experiment.id] = (
             indicator_change + kept_changes
         )
@@ -600,6 +1052,14 @@ class ExperimentsToSbmlConverter:
                 if period.is_preequilibration
                 else self.CONDITION_ID_PREEQ_OFF,
             ]
+            if specific_changes := (
+                preeq_changes if period.is_preequilibration else main_changes
+            ):
+                condition_id = self._get_period_condition_id(
+                    experiment.id, period.is_preequilibration
+                )
+                self._period_changes[condition_id] = specific_changes
+                period.condition_ids.append(condition_id)
 
         experiment.periods = kept_periods
 
@@ -928,6 +1388,8 @@ class ExperimentsToSbmlConverter:
                     ),
                     changes=changes,
                 )
+        for condition_id, changes in self._period_changes.items():
+            problem += Condition(id=condition_id, changes=changes)
 
         #  All other changes have been encoded in event assignments or
         #  initial assignments and can be removed. Only keep the conditions
