@@ -15,6 +15,7 @@ from pathlib import Path
 import pandas as pd
 import sympy as sp
 
+from .._models._entities import EntityCategory, EntityDynamics, EntityInfo
 from ..v2.C import *
 from .core import PriorDistribution, Problem
 
@@ -33,6 +34,7 @@ __all__ = [
     "CheckMeasuredObservablesDefined",
     "CheckMeasurementModelId",
     "CheckModel",
+    "CheckModelEntityEligibility",
     "CheckNeuralNetworkModel",
     "CheckObservablesDoNotShadowModelEntities",
     "CheckOverridesMatchPlaceholders",
@@ -851,6 +853,120 @@ class CheckAllParametersPresentInParameterTable(ValidationTask):
         return None
 
 
+def _describe_entity(info: EntityInfo) -> str:
+    """Short description of an entity for messages."""
+    if info.native_type:
+        return f"`{info.id}` ({info.native_type})"
+    return f"`{info.id}`"
+
+
+def _condition_target_error(info: EntityInfo) -> str | None:
+    """Get the error that makes the entity invalid as a condition target.
+
+    Only parameters, species, and compartments are valid, and only if
+    they are of constant or differential type.
+
+    :param info: The entity.
+    :returns: The error message, or ``None`` if the entity is a valid
+        condition target.
+    """
+    what = _describe_entity(info)
+    if info.category not in (
+        EntityCategory.PARAMETER,
+        EntityCategory.SPECIES,
+        EntityCategory.COMPARTMENT,
+    ):
+        return (
+            f"{what} cannot be a condition target: it is not a model "
+            "parameter, species, or compartment."
+        )
+    if info.dynamics == EntityDynamics.ALGEBRAIC:
+        return (
+            f"{what} cannot be a condition target: the model defines its "
+            "value algebraically."
+        )
+    return None
+
+
+def _parameter_table_entry_error(info: EntityInfo) -> str | None:
+    """Get the error that makes the entity invalid as a parameter-table
+    entry.
+
+    Only truly constant model parameters are valid, i.e., model parameters
+    of constant type that are not the target of an event assignment.
+
+    :param info: The entity.
+    :returns: The error message, or ``None`` if the entity is a valid
+        parameter-table entry.
+    """
+    what = f"{_describe_entity(info)} cannot be listed in the parameter table"
+    if info.category != EntityCategory.PARAMETER:
+        return f"{what}: it is not a model parameter."
+    if info.dynamics == EntityDynamics.ALGEBRAIC:
+        return f"{what}: the model defines its value algebraically."
+    if info.dynamics == EntityDynamics.DIFFERENTIAL:
+        return f"{what}: the model defines its value by a time derivative."
+    if info.event_assigned:
+        return f"{what}: it is the target of an event assignment."
+    return None
+
+
+class CheckModelEntityEligibility(ValidationTask):
+    """Check that model entities are only changed by conditions and listed
+    in the parameter table where the PEtab specification allows it.
+
+    For example, targets of assignment rules must not be condition targets,
+    and targets of event assignments must not be in the parameter table.
+    Most IDs that :class:`CheckValidConditionTargets` or
+    :class:`CheckValidParameterInConditionOrParameterTable` already reject,
+    and IDs that are not model entities, are not checked here.
+    Mapping-table aliases are not resolved.
+    Models that do not support entity classification are skipped.
+    """
+
+    def run(self, problem: Problem) -> ValidationIssue | None:
+        targets = {
+            change.target_id
+            for cond in problem.conditions
+            for change in cond.changes
+        }
+        parameters = {p.id for p in problem.parameters}
+
+        errors = []
+        for model in problem.models:
+            # Only IDs not rejected by other tasks. This filter can go once
+            #  those tasks are based on the entity classification.
+            model_targets = targets & set(
+                model.get_valid_ids_for_condition_table()
+            )
+            model_parameters = parameters & set(
+                model.get_valid_parameters_for_parameter_table()
+            )
+            try:
+                entities = {
+                    e.id: e
+                    for e in model._iter_entities(
+                        model_targets | model_parameters
+                    )
+                }
+            except NotImplementedError:
+                continue
+
+            for ids, get_error in (
+                (model_targets, _condition_target_error),
+                (model_parameters, _parameter_table_entry_error),
+            ):
+                for id_ in sorted(ids):
+                    if (info := entities.get(id_)) is not None and (
+                        error := get_error(info)
+                    ):
+                        errors.append(error)
+
+        if errors:
+            return ValidationError("\n".join(errors))
+        return None
+
+
 class CheckValidParameterInConditionOrParameterTable(ValidationTask):
     """A task to check that all required and only allowed model parameters are
     present in the condition or parameter table."""
@@ -1485,6 +1601,7 @@ default_validation_tasks = [
     CheckPlaceholdersOnlyUsedInOwnObservable(),
     CheckAllParametersPresentInParameterTable(),
     CheckValidParameterInConditionOrParameterTable(),
+    CheckModelEntityEligibility(),
     CheckUnusedExperiments(),
     CheckUnusedConditions(),
     CheckUnusedPlaceholders(),

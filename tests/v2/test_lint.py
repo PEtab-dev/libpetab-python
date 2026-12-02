@@ -6,10 +6,13 @@ import pysb
 import pytest
 import sympy as sp
 
+from petab._models._entities import EntityCategory, EntityDynamics, EntityInfo
 from petab.v2 import Problem
 from petab.v2.C import LOG_NORMAL, NORMAL, TIME_SYMBOL, UNIFORM
 from petab.v2.lint import *
 from petab.v2.lint import (
+    _condition_target_error,
+    _parameter_table_entry_error,
     get_required_parameters_for_parameter_table,
     get_valid_parameters_for_parameter_table,
 )
@@ -699,3 +702,130 @@ def test_check_placeholders_only_used_in_own_observable_duplicates():
 def test_check_observables_do_not_shadow_model_entities_deprecated():
     with pytest.deprecated_call():
         CheckObservablesDoNotShadowModelEntities()
+
+
+def test_check_model_entity_eligibility():
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony("""
+        k = 1
+        k_rule := 2 * k
+        k_event = 1
+        at time > 1: k_event = 2
+        k_ia = 2 * k
+        R1: -> S; k
+    """)
+    problem.add_parameter("k", estimate=True, nominal_value=1, lb=0, ub=10)
+    # well-defined in PEtab v2: the parameter-table value replaces the
+    #  initial assignment
+    problem.add_parameter("k_ia", estimate=False, nominal_value=1)
+    check = CheckModelEntityEligibility()
+    assert check.run(problem) is None
+
+    # rejected by `CheckValidParameterInConditionOrParameterTable`
+    #  and therefore not reported again
+    problem.add_parameter("k_rule", estimate=False, nominal_value=1)
+    assert (
+        CheckValidParameterInConditionOrParameterTable().run(problem)
+        is not None
+    )
+    assert check.run(problem) is None
+    problem.parameter_tables[0].elements = [
+        p for p in problem.parameters if p.id != "k_rule"
+    ]
+
+    # rejected by `CheckValidConditionTargets`
+    problem.add_condition("c0", R1="1")
+    assert CheckValidConditionTargets().run(problem) is not None
+    assert check.run(problem) is None
+    problem.condition_tables[0].elements = []
+
+    # event-assigned parameter in the parameter table, assignment rule
+    #  target as condition target: both are reported
+    problem.add_parameter("k_event", estimate=False, nominal_value=1)
+    problem.add_condition("c1", k_rule="1")
+    assert CheckValidConditionTargets().run(problem) is None
+    assert (issue := check.run(problem)) is not None
+    assert issue.level == ValidationIssueSeverity.ERROR
+    assert issue.message.split("\n") == [
+        (
+            "`k_rule` (sbml:Parameter) cannot be a condition target: "
+            "the model defines its value algebraically."
+        ),
+        (
+            "`k_event` (sbml:Parameter) cannot be listed in the parameter "
+            "table: it is the target of an event assignment."
+        ),
+    ]
+
+    # models without entity classification are skipped
+    def not_implemented(*args, **kwargs):
+        raise NotImplementedError
+
+    problem.model._iter_entities = not_implemented
+    assert check.run(problem) is None
+
+
+def _entity(**kwargs):
+    return EntityInfo(
+        **(
+            {
+                "id": "x",
+                "category": EntityCategory.PARAMETER,
+                "dynamics": EntityDynamics.CONSTANT,
+            }
+            | kwargs
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "info, valid",
+    [
+        (_entity(), True),
+        (_entity(event_assigned=True), True),
+        (_entity(dynamics=EntityDynamics.DIFFERENTIAL), True),
+        (
+            _entity(
+                category=EntityCategory.SPECIES,
+                dynamics=EntityDynamics.DIFFERENTIAL,
+            ),
+            True,
+        ),
+        (_entity(category=EntityCategory.COMPARTMENT), True),
+        (_entity(dynamics=EntityDynamics.ALGEBRAIC), False),
+        (
+            _entity(
+                category=EntityCategory.SPECIES,
+                dynamics=EntityDynamics.ALGEBRAIC,
+            ),
+            False,
+        ),
+        (_entity(category=EntityCategory.OTHER_QUANTITY), False),
+        (_entity(category=EntityCategory.NON_QUANTITY, dynamics=None), False),
+    ],
+)
+def test_condition_target_error(info, valid):
+    message = _condition_target_error(info)
+    assert (message is None) == valid
+    if message:
+        assert "`x`" in message
+
+
+@pytest.mark.parametrize(
+    "info, valid",
+    [
+        (_entity(), True),
+        (_entity(event_assigned=True), False),
+        (_entity(dynamics=EntityDynamics.DIFFERENTIAL), False),
+        (_entity(dynamics=EntityDynamics.ALGEBRAIC), False),
+        (_entity(category=EntityCategory.SPECIES), False),
+        (_entity(category=EntityCategory.COMPARTMENT), False),
+        (_entity(category=EntityCategory.OTHER_QUANTITY), False),
+        (_entity(category=EntityCategory.NON_QUANTITY, dynamics=None), False),
+    ],
+)
+def test_parameter_table_entry_error(info, valid):
+    message = _parameter_table_entry_error(info)
+    assert (message is None) == valid
+    if message:
+        assert "`x`" in message
