@@ -301,10 +301,15 @@ def _reparametrize_log_inplace(
 
     # assign new IDs
     used_ids = problem._get_used_ids()
+    model_entity_checkers = [
+        m._get_model_entity_checker() for m in problem.models
+    ]
     id_map = {}
     for p in parameter_ids:
         id_map[p] = new_parameters[p].id = problem._get_unused_id(
-            f"{prefix}{p}", used_ids=used_ids
+            f"{prefix}{p}",
+            used_ids=used_ids,
+            model_entity_checkers=model_entity_checkers,
         )
         used_ids.add(id_map[p])
 

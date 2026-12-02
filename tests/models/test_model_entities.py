@@ -229,3 +229,19 @@ def test_sbml_species_reference_and_l2_local_parameter():
     )
     assert sbml_model._get_entity("k_local") is None
     assert "k_local" not in assert_consistent(sbml_model)
+
+
+def test_model_entity_checker():
+    """The checker agrees with `has_entity_with_id`, also for IDs of SBML
+    elements other than parameters, species, etc., e.g., kinetic laws."""
+    model = SbmlModel.from_antimony("""
+        J0: S -> ; k * S
+        k = 1
+        S = 1
+    """)
+    model.sbml_model.getReaction(0).getKineticLaw().setIdAttribute("kl")
+    is_model_entity = model._get_model_entity_checker()
+    for id_ in ("k", "S", "J0", "kl", "nonexistent"):
+        assert is_model_entity(id_) == model.has_entity_with_id(id_)
+    assert is_model_entity("kl")
+    assert not is_model_entity("nonexistent")
