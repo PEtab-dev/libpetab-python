@@ -540,6 +540,48 @@ def test_convert_experiments_with_array_data_condition_ids():
     assert "net1_input2" not in assigned_targets
 
 
+def test_convert_experiments_keeps_array_data_condition_ids():
+    """Converted experiments keep the condition ids that select array data.
+
+    Array inputs are keyed by condition id. Conversion must keep these ids
+    in the kept periods, otherwise experiments that differ only in their
+    array inputs become indistinguishable after conversion.
+
+    Regression test for
+    https://github.com/PEtab-dev/libpetab-python/issues/630
+    (cf. PEtab SciML test suite case ``sciml_problem_import/015``).
+    """
+    from petab.v2.converters import ExperimentsToSbmlConverter
+
+    problem = _get_test_problem()
+    # e1 -> cond1, e2 -> cond2; both conditions only select array data
+    problem.add_experiment("e2", 0, "cond2")
+    problem.add_measurement("B_obs", time=1, measurement=1, experiment_id="e2")
+    problem.extensions.sciml.array_data_files[0].inputs["net1_input2"][
+        "cond2"
+    ] = np.random.randn(2)
+    assert not problem.conditions
+    assert problem.extensions.sciml._get_array_data_condition_ids() == {
+        "cond1",
+        "cond2",
+    }
+    assert problem.validate() == []
+
+    converted = ExperimentsToSbmlConverter(problem).convert()
+
+    period_condition_ids = {
+        experiment.id: [
+            period.condition_ids for period in experiment.sorted_periods
+        ]
+        for experiment in converted.experiments
+    }
+    assert period_condition_ids == {
+        "e1": [["cond1", ExperimentsToSbmlConverter.CONDITION_ID_PREEQ_OFF]],
+        "e2": [["cond2", ExperimentsToSbmlConverter.CONDITION_ID_PREEQ_OFF]],
+    }
+    assert CheckArrayDataFiles().run(converted) is None
+
+
 # ---------------------------------------------------------------------------
 # Full-problem integration
 # ---------------------------------------------------------------------------
