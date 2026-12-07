@@ -410,6 +410,35 @@ def test_array_data_missing_initial_condition():
     assert "cond2" in issue.message
 
 
+def test_array_data_ignores_reserved_condition_ids():
+    """Condition IDs reserved for converters (``_petab_*``) need no array."""
+    problem = _get_test_problem()
+    problem.add_condition("_petab_preequilibration_off", alpha=1)
+    problem.experiments[0].periods[0].condition_ids.append(
+        "_petab_preequilibration_off"
+    )
+    assert CheckArrayDataFiles().run(problem) is None
+
+
+def test_initial_change_symbols_ignores_array_data_condition_ids():
+    """Condition IDs that only select array data are not reported as
+    missing from the condition table."""
+    from petab.v2.lint import CheckInitialChangeSymbols
+
+    problem = _get_test_problem()
+    # a condition table that does not contain the array-data id `cond1`
+    problem.add_condition("cx", alpha=1)
+    problem.experiments[0].periods[0].condition_ids.append("cx")
+    assert CheckInitialChangeSymbols().run(problem) is None
+
+    # genuinely missing conditions are still reported
+    problem.experiments[0].periods[0].condition_ids.append("cmissing")
+    issue = CheckInitialChangeSymbols().run(problem)
+    assert issue is not None
+    assert "cmissing" in issue.message
+    assert "cond1" not in issue.message
+
+
 # ---------------------------------------------------------------------------
 # Parameter table checks
 # ---------------------------------------------------------------------------
@@ -579,7 +608,7 @@ def test_convert_experiments_keeps_array_data_condition_ids():
         "e1": [["cond1", ExperimentsToSbmlConverter.CONDITION_ID_PREEQ_OFF]],
         "e2": [["cond2", ExperimentsToSbmlConverter.CONDITION_ID_PREEQ_OFF]],
     }
-    assert CheckArrayDataFiles().run(converted) is None
+    assert not converted.validate().has_errors()
 
 
 # ---------------------------------------------------------------------------

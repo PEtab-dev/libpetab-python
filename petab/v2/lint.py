@@ -1188,6 +1188,12 @@ class CheckInitialChangeSymbols(ValidationTask):
         # IDs of conditions that have already been checked
         valid_conditions = set()
         id_to_condition = {c.id: c for c in problem.conditions}
+        # Conditions that only select array data have no changes to check
+        array_data_condition_ids = (
+            problem.extensions.sciml._get_array_data_condition_ids()
+            if problem.extensions.sciml
+            else set()
+        )
 
         messages = []
         for experiment in problem.experiments:
@@ -1202,6 +1208,8 @@ class CheckInitialChangeSymbols(ValidationTask):
                 try:
                     condition = id_to_condition[condition_id]
                 except KeyError:
+                    if condition_id in array_data_condition_ids:
+                        continue
                     messages.append(
                         f"Unable to validate changes for condition "
                         f"{condition_id} applied at the start of "

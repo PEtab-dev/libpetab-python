@@ -85,6 +85,8 @@ class ExperimentsToSbmlConverter:
     (if necessary), the experiment indicator parameter (if the experiment
     has any changes encoded in the model), and the changes that set
     *condition parameters*.
+    Condition IDs of these periods that select array data (PEtab SciML
+    extension) are kept, since the arrays are looked up by these IDs.
 
     A condition parameter is a constant (``constant="true"``) SBML parameter
     without an initial assignment, that is neither in the parameter table
@@ -594,8 +596,17 @@ class ExperimentsToSbmlConverter:
             else []
         )
         for period in kept_periods:
+            # Condition IDs that select array data (e.g., PEtab SciML
+            #  network inputs) are not encoded in the model, and the arrays
+            #  are looked up by these IDs, so they are kept.
+            array_data_condition_ids = [
+                condition_id
+                for condition_id in period.condition_ids
+                if condition_id in self._array_data_condition_ids
+            ]
             period.condition_ids = [
                 *experiment_condition_ids,
+                *array_data_condition_ids,
                 self.CONDITION_ID_PREEQ_ON
                 if period.is_preequilibration
                 else self.CONDITION_ID_PREEQ_OFF,

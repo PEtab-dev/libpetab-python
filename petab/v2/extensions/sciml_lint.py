@@ -33,6 +33,9 @@ __all__ = [
 #: Placeholder used in messages when a neural network has no ID.
 MISSING_NN_ID = "MISSING ID"
 
+#: Prefix of IDs reserved for entities added by PEtab converters.
+RESERVED_ID_PREFIX = "_petab_"
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -118,13 +121,23 @@ def _array_parameter_layers(problem: core.Problem) -> dict[str, set[str]]:
 
 
 def _initial_condition_ids(problem: core.Problem) -> set[str]:
-    """Condition IDs applied at the start of any experiment."""
+    """Condition IDs applied at the start of any experiment.
+
+    IDs starting with ``_petab_`` are excluded. They are reserved for
+    conditions added by :class:`petab.v2.converters.ExperimentsToSbmlConverter`
+    (e.g., to set the pre-equilibration indicator), which never select
+    array data.
+    """
     condition_ids: set[str] = set()
     for experiment in problem.experiments:
         if not experiment.periods:
             continue
         first_period = experiment.sorted_periods[0]
-        condition_ids.update(first_period.condition_ids)
+        condition_ids.update(
+            condition_id
+            for condition_id in first_period.condition_ids
+            if not condition_id.startswith(RESERVED_ID_PREFIX)
+        )
     return condition_ids
 
 
