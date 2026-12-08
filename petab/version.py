@@ -1,3 +1,9 @@
 """PEtab library version"""
 
-__version__ = "0.10.0"
+from importlib.metadata import PackageNotFoundError, version
+
+try:
+    __version__ = version("petab")
+except PackageNotFoundError:
+    # not installed, e.g., source tree on `sys.path`
+    __version__ = "0+unknown"

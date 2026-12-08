@@ -1,13 +1,14 @@
 [build-system]
 requires = [
     "setuptools>=77",
-    "wheel",
+    "setuptools-scm>=8",
 ]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "petab"
-dynamic = ["version", "readme"]
+dynamic = ["version"]
+readme = "README.md"
 description = "Parameter estimation tabular data"
 requires-python = ">=3.12"
 dependencies = [
@@ -93,6 +94,11 @@ dev = [
 
 [tool.uv]
 default-groups = ["dev"]
+# rebuild when the git-derived version may have changed
+cache-keys = [
+    { file = "pyproject.toml" },
+    { git = { commit = true, tags = true } },
+]
 # pysb<1.17 fails to build: its legacy `ez_setup.py` bootstrap downloads
 # setuptools from a defunct pypi.python.org URL.
 constraint-dependencies = ["pysb>=1.17.0"]
@@ -102,12 +108,22 @@ override-dependencies = ["sympy>=1.12.1"]
 [tool.uv.sources]
 pysb = { git = "https://github.com/pysb/pysb", branch = "master" }
 
+[tool.setuptools_scm]
+# version derived from git tags (`vX.Y.Z`)
+
 [tool.setuptools.packages.find]
 include = ["petab", "petab.*"]
-namespaces = false
+# include data-only directories (schemas, templates) as packages
+namespaces = true
 
 [tool.setuptools.package-data]
-petab = ["petab/schemas/*", "petab/visualize/templates/*"]
+"petab.schemas" = ["*.yaml"]
+"petab.v1.visualize.templates" = ["*"]
+
+[tool.setuptools.exclude-package-data]
+# ANTLR sources and artifacts, not needed at runtime
+"petab.v1.math" = ["*.g4", "*.sh"]
+"petab.v1.math._generated" = ["*.interp", "*.tokens"]
 
 [tool.ruff]
 line-length = 79
