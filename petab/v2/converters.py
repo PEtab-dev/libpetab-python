@@ -6,6 +6,7 @@ import logging
 import math
 import warnings
 from copy import deepcopy
+from itertools import chain
 
 import libsbml
 import sympy as sp
@@ -85,6 +86,8 @@ class ExperimentsToSbmlConverter:
     (if necessary), the experiment indicator parameter (if the experiment
     has any changes encoded in the model), and the changes that set
     *condition parameters*.
+    Condition IDs of these periods that select array data (PEtab SciML
+    extension) are kept, since the arrays are looked up by these IDs.
 
     A condition parameter is a constant (``constant="true"``) SBML parameter
     without an initial assignment, that is neither in the parameter table
@@ -167,9 +170,15 @@ class ExperimentsToSbmlConverter:
         self._preeq_indicator = self.PREEQ_INDICATOR
 
         sciml = self._new_problem.extensions.sciml
+        # Condition IDs that select array data (PEtab SciML extension)
         self._array_data_condition_ids = (
             sciml._get_array_data_condition_ids() if sciml else set()
         )
+        # ... of which those that are not in the condition table, i.e.,
+        #  that only select array data and have no changes
+        self._array_only_condition_ids = self._array_data_condition_ids - {
+            condition.id for condition in self._new_problem.conditions
+        }
 
         # The parameters and species whose changes stay in the condition
         #  table, see the class docstring. Set by `convert`.
@@ -186,6 +195,22 @@ class ExperimentsToSbmlConverter:
         self._petab_event_priority = None
         self._default_priority = default_priority
         self._preprocess()
+
+    def _get_changes_for_period(
+        self, period: ExperimentPeriod
+    ) -> list[Change]:
+        """Get the changes for the given period.
+
+        Like :meth:`Problem.get_changes_for_period`, but condition IDs that
+        only select array data, and therefore have no changes, are ignored.
+        """
+        return list(
+            chain.from_iterable(
+                self._new_problem[condition_id].changes
+                for condition_id in period.condition_ids
+                if condition_id not in self._array_only_condition_ids
+            )
+        )
 
     @staticmethod
     def _get_experiment_indicator_condition_id(experiment_id: str) -> str:
@@ -411,12 +436,7 @@ class ExperimentsToSbmlConverter:
         targets = set()
         for experiment in problem.experiments:
             for i_period, period in enumerate(experiment.sorted_periods):
-                if self._array_data_condition_ids and set(
-                    period.condition_ids
-                ).issubset(self._array_data_condition_ids):
-                    # set by array data, not converted
-                    continue
-                for change in problem.get_changes_for_period(period):
+                for change in self._get_changes_for_period(period):
                     targets.add(change.target_id)
                     if change.target_id in candidates and (
                         i_period > 0 or not change.target_value.is_number
@@ -535,12 +555,6 @@ class ExperimentsToSbmlConverter:
                 #  or the only non-equilibration period (handled above)
                 continue
 
-            # Skip if condition ids are set by array data
-            if self._array_data_condition_ids and set(
-                period.condition_ids
-            ).issubset(self._array_data_condition_ids):
-                continue
-
             # Encode the period changes in the SBML model as events
             #  that trigger at the start of the period or,
             #  for the first period, as initial assignments.
@@ -552,7 +566,7 @@ class ExperimentsToSbmlConverter:
             #  Changes of condition parameters are kept as conditions
             #  instead (see the class docstring).
             if i_period == 0:
-                for change in self._new_problem.get_changes_for_period(period):
+                for change in self._get_changes_for_period(period):
                     if change.target_id in self._condition_parameters:
                         kept_changes.append(
                             Change(
@@ -571,7 +585,7 @@ class ExperimentsToSbmlConverter:
                             _petab_to_sbml_math(change.target_value),
                         )
                     )
-            elif changes := self._new_problem.get_changes_for_period(period):
+            elif changes := self._get_changes_for_period(period):
                 use_indicator()
                 ev = self._create_period_start_event(
                     experiment=experiment,
@@ -594,8 +608,17 @@ class ExperimentsToSbmlConverter:
             else []
         )
         for period in kept_periods:
+            # Condition IDs that select array data (e.g., PEtab SciML
+            #  network inputs) are not encoded in the model, and the arrays
+            #  are looked up by these IDs, so they are kept.
+            array_data_condition_ids = [
+                condition_id
+                for condition_id in period.condition_ids
+                if condition_id in self._array_data_condition_ids
+            ]
             period.condition_ids = [
                 *experiment_condition_ids,
+                *array_data_condition_ids,
                 self.CONDITION_ID_PREEQ_ON
                 if period.is_preequilibration
                 else self.CONDITION_ID_PREEQ_OFF,

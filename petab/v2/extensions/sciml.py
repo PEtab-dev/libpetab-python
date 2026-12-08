@@ -16,6 +16,7 @@ from petab.v1.math import petab_math_str, sympify_petab
 
 try:
     from petab_sciml import (
+        ALL_CONDITION_IDS,
         ArrayData,
         ArrayDataStandard,
         NNModel,
@@ -327,9 +328,18 @@ class SciMLExt:
 
     def _get_array_data_condition_ids(self) -> set[str]:
         """Get the set of condition IDs that are referenced in the array data
-        files."""
+        files.
+
+        Dataset names of condition-specific input arrays are
+        semicolon-delimited lists of condition IDs, which are split here.
+        The name of the global dataset (``0``) is not a condition ID and is
+        excluded.
+        """
         condition_ids = set()
         for array_data in self.array_data_files:
-            for input in array_data.inputs.values():
-                condition_ids.update(input.keys())
+            for input_data in array_data.inputs.values():
+                for dataset_name in input_data:
+                    if dataset_name == ALL_CONDITION_IDS:
+                        continue
+                    condition_ids.update(dataset_name.split(";"))
         return condition_ids

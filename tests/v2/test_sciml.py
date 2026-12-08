@@ -410,6 +410,96 @@ def test_array_data_missing_initial_condition():
     assert "cond2" in issue.message
 
 
+def test_array_data_first_period_with_other_conditions():
+    """Other condition IDs of a first period need no dataset, as long as
+    one of them selects a dataset."""
+    problem = _get_test_problem()
+    # e.g., the pre-equilibration indicator condition added by
+    #  ExperimentsToSbmlConverter, or any condition-table condition
+    for condition_id in ("_petab_preequilibration_off", "cx"):
+        problem.add_condition(condition_id, alpha=1)
+        problem.experiments[0].periods[0].condition_ids.append(condition_id)
+    assert CheckArrayDataFiles().run(problem) is None
+
+
+def test_array_data_experiment_without_dataset():
+    """An experiment whose first period selects no dataset is reported,
+    even if all its conditions are defined in the condition table."""
+    problem = _get_test_problem()
+    problem.add_condition("_petab_cy", alpha=2)
+    problem.add_experiment("e2", 0, "_petab_cy")
+    issue = CheckArrayDataFiles().run(problem)
+    assert issue is not None
+    assert "net1_input2" in issue.message
+    assert "e2" in issue.message
+    assert "e1" not in issue.message
+
+
+def test_array_data_multiple_datasets_for_experiment():
+    """A first period must not select multiple datasets for one input."""
+    problem = _get_test_problem()
+    problem.extensions.sciml.array_data_files[0].inputs["net1_input2"][
+        "cond2"
+    ] = np.random.randn(2)
+    problem.experiments[0].periods[0].condition_ids.append("cond2")
+    issue = CheckArrayDataFiles().run(problem)
+    assert issue is not None
+    assert "multiple" in issue.message
+    assert "cond1" in issue.message
+    assert "cond2" in issue.message
+
+
+def test_array_data_semicolon_dataset_name():
+    """Dataset names may be semicolon-delimited lists of condition IDs."""
+    from petab.v2.lint import CheckExperimentConditionsExist
+
+    problem = _get_test_problem()
+    input_data = problem.extensions.sciml.array_data_files[0].inputs[
+        "net1_input2"
+    ]
+    input_data["cond1;cond2"] = input_data.pop("cond1")
+    problem.add_experiment("e2", 0, "cond2")
+    assert problem.extensions.sciml._get_array_data_condition_ids() == {
+        "cond1",
+        "cond2",
+    }
+    assert CheckExperimentConditionsExist().run(problem) is None
+    assert CheckArrayDataFiles().run(problem) is None
+
+
+def test_array_data_global_dataset():
+    """A global dataset (``0``) covers all experiments, and ``0`` is not a
+    condition ID."""
+    problem = _get_test_problem()
+    input_data = problem.extensions.sciml.array_data_files[0].inputs[
+        "net1_input2"
+    ]
+    input_data["0"] = input_data.pop("cond1")
+    problem.add_condition("cy", alpha=2)
+    problem.experiments[0].periods[0].condition_ids = ["cy"]
+    assert problem.extensions.sciml._get_array_data_condition_ids() == set()
+    assert CheckArrayDataFiles().run(problem) is None
+
+
+def test_initial_change_symbols_ignores_array_data_condition_ids():
+    """Condition IDs that only select array data are not reported as
+    missing from the condition table."""
+    from petab.v2.lint import CheckInitialChangeSymbols
+
+    problem = _get_test_problem()
+    # a condition table that does not contain the array-data id `cond1`
+    problem.add_condition("cx", alpha=1)
+    problem.experiments[0].periods[0].condition_ids.append("cx")
+    assert CheckInitialChangeSymbols().run(problem) is None
+
+    # genuinely missing conditions are still reported
+    problem.experiments[0].periods[0].condition_ids.append("cmissing")
+    issue = CheckInitialChangeSymbols().run(problem)
+    assert issue is not None
+    assert "cmissing" in issue.message
+    assert "cond1" not in issue.message
+
+
 # ---------------------------------------------------------------------------
 # Parameter table checks
 # ---------------------------------------------------------------------------
@@ -538,6 +628,73 @@ def test_convert_experiments_with_array_data_condition_ids():
         for ea in event.getListOfEventAssignments()
     }
     assert "net1_input2" not in assigned_targets
+
+
+def test_convert_experiments_keeps_array_data_condition_ids():
+    """Converted experiments keep the condition ids that select array data.
+
+    Array inputs are keyed by condition id. Conversion must keep these ids
+    in the kept periods, otherwise experiments that differ only in their
+    array inputs become indistinguishable after conversion.
+
+    Regression test for
+    https://github.com/PEtab-dev/libpetab-python/issues/630
+    (cf. PEtab SciML test suite case ``sciml_problem_import/015``).
+    """
+    from petab.v2.converters import ExperimentsToSbmlConverter
+
+    problem = _get_test_problem()
+    # e1 -> cond1, e2 -> cond2; both conditions only select array data
+    problem.add_experiment("e2", 0, "cond2")
+    problem.add_measurement("B_obs", time=1, measurement=1, experiment_id="e2")
+    problem.extensions.sciml.array_data_files[0].inputs["net1_input2"][
+        "cond2"
+    ] = np.random.randn(2)
+    assert not problem.conditions
+    assert problem.extensions.sciml._get_array_data_condition_ids() == {
+        "cond1",
+        "cond2",
+    }
+    assert problem.validate() == []
+
+    converted = ExperimentsToSbmlConverter(problem).convert()
+
+    period_condition_ids = {
+        experiment.id: [
+            period.condition_ids for period in experiment.sorted_periods
+        ]
+        for experiment in converted.experiments
+    }
+    assert period_condition_ids == {
+        "e1": [["cond1", ExperimentsToSbmlConverter.CONDITION_ID_PREEQ_OFF]],
+        "e2": [["cond2", ExperimentsToSbmlConverter.CONDITION_ID_PREEQ_OFF]],
+    }
+    assert not converted.validate().has_errors()
+
+
+@pytest.mark.parametrize("in_condition_table", [False, True])
+def test_convert_experiments_mixed_array_data_period(in_condition_table):
+    """A period may combine a condition that selects array data with
+    conditions from the condition table, and a condition may both select
+    array data and have changes. The changes are converted, and the
+    condition ID selecting array data is kept."""
+    from petab.v2.converters import ExperimentsToSbmlConverter
+
+    problem = _get_test_problem()
+    if in_condition_table:
+        problem.add_condition("cond1", B=2)
+    else:
+        problem.add_condition("cx", B=2)
+        problem.experiments[0].periods[0].condition_ids.append("cx")
+    assert problem.validate() == []
+
+    converted = ExperimentsToSbmlConverter(problem).convert()
+
+    assert "cond1" in converted.experiments[0].periods[0].condition_ids
+    assert "cx" not in converted.experiments[0].periods[0].condition_ids
+    # the change of B was encoded in the model
+    assert converted.model.sbml_model.getInitialAssignmentBySymbol("B")
+    assert not converted.validate().has_errors()
 
 
 # ---------------------------------------------------------------------------
