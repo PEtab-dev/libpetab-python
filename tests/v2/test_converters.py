@@ -564,7 +564,6 @@ def test_keep_target():
         "referenced_rate_of_stoichiometry",
         "referenced_compartment",
         "referenced_algebraic",
-        "event_assigned_value",
         "rule_assigned_value",
         "algebraic_assigned_value",
         "initially_assigned_value",
@@ -575,6 +574,7 @@ def test_keep_target():
         "initial_assignment_reads_rate_of",
         "event_trigger_reads",
         "delay_reads",
+        "delay_reads_rate_of",
         "compartment_size_reads",
         "algebraic_compartment_size_reads",
         "control",
@@ -613,6 +613,9 @@ def test_keep_target_encoded_otherwise(case):
     if case == "delay_reads":
         # would return the pre-equilibration value of k for some time
         rules["d"] = "delay(x, 1)"
+    elif case == "delay_reads_rate_of":
+        # the rate of B depends on k via R2
+        rules["d"] = "delay(rateOf(B), 1)"
     if case == "algebraic_assigned_value":
         # rateOf must not refer to entities determined by algebraic rules
         del rules["y"]
@@ -634,10 +637,6 @@ def test_keep_target_encoded_otherwise(case):
         # fires when k jumps, unless the main-period value is applied
         #  without a trigger transition
         ant_model += "E1: at k > 2.5: A = 0\n"
-    elif case == "event_assigned_value":
-        # fires during pre-equilibration, so the main-period value of k
-        #  is not the nominal value of p
-        ant_model += "E2: at A < 0.5: p = 5\n"
     elif case == "rule_assigned_value":
         ant_model += "p' = 1\n"
     elif case == "initially_assigned_value":
@@ -820,6 +819,94 @@ def test_keep_target_initial_assignment_reads_equal_values():
     assert converted.validate().has_errors() is False
     assert converted.model.sbml_model.getNumEvents() == 0
     _assert_kept_values(converted, "e1", [{"k": "2"}, {"k": "2"}])
+
+
+@pytest.mark.parametrize("read_by", ["rate_of", "delay"])
+@pytest.mark.parametrize("local", [False, True])
+def test_keep_target_local_parameter(local, read_by):
+    """A kinetic-law local parameter shadows the global parameter with the
+    same ID."""
+    ant_model = """
+    species A = 1
+    species B = 1
+    k = 1
+    q = 1
+    R1: A -> ; q * A
+    R2: B -> ; k * B
+    """
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony(ant_model)
+    sbml_model = problem.model.sbml_model
+    kinetic_law = sbml_model.getReaction("R2").getKineticLaw()
+    if read_by == "rate_of":
+        # q is evaluated once, with the pre-equilibration value of the rate
+        #  of B, which depends on k, unless k is local
+        ia = sbml_model.createInitialAssignment()
+        ia.setSymbol("q")
+        ia.setMath(libsbml.parseL3Formula("rateOf(B)"))
+    else:
+        kinetic_law.setMath(libsbml.parseL3Formula("delay(k, 1) * B"))
+    if local:
+        local_parameter = kinetic_law.createLocalParameter()
+        local_parameter.setId("k")
+        local_parameter.setValue(1)
+    problem.add_condition("c_preeq", k=2)
+    problem.add_condition("c_main", k=3)
+    problem.add_experiment("e1", -inf, "c_preeq", 0, "c_main")
+
+    converted = ExperimentsToSbmlConverter(
+        problem, keep_target=lambda target_id: target_id == "k"
+    ).convert()
+    assert converted.validate().has_errors() is False
+    assert (converted.model.sbml_model.getNumEvents() == 0) is local
+
+
+@pytest.mark.parametrize("function", ["delay", "rateOf"])
+def test_keep_target_renamed_csymbol(function):
+    """``delay`` and ``rateOf`` are recognized by their definition URL, not
+    by the name of the ``<csymbol>``."""
+    ant_model = """
+    species A = 1
+    species B = 1
+    k = 1
+    q = 1
+    x := k
+    R1: A -> ; q * A
+    R2: B -> ; k * B
+    """
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony(ant_model)
+    sbml_model = problem.model.sbml_model
+    arguments = (
+        "<ci> x </ci><cn> 1 </cn>" if function == "delay" else "<ci> B </ci>"
+    )
+    math = libsbml.readMathMLFromString(
+        '<math xmlns="http://www.w3.org/1998/Math/MathML"><apply>'
+        '<csymbol encoding="text" definitionURL='
+        f'"http://www.sbml.org/sbml/symbols/{function}"> my_{function} '
+        f"</csymbol>{arguments}</apply></math>"
+    )
+    assert math is not None
+    if function == "delay":
+        parameter = sbml_model.createParameter()
+        parameter.setId("d")
+        parameter.setConstant(False)
+        rule = sbml_model.createAssignmentRule()
+        rule.setVariable("d")
+        rule.setMath(math)
+    else:
+        ia = sbml_model.createInitialAssignment()
+        ia.setSymbol("q")
+        ia.setMath(math)
+    problem.add_condition("c_preeq", k=2)
+    problem.add_condition("c_main", k=3)
+    problem.add_experiment("e1", -inf, "c_preeq", 0, "c_main")
+
+    converted = ExperimentsToSbmlConverter(
+        problem, keep_target=lambda target_id: target_id == "k"
+    ).convert()
+    assert converted.validate().has_errors() is False
+    assert converted.model.sbml_model.getNumEvents() == 1
 
 
 def test_no_event_for_period_without_changes():

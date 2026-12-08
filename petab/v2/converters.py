@@ -11,6 +11,7 @@ from copy import deepcopy
 import libsbml
 import sympy as sp
 from sbmlmath import (
+    CFunction,
     CSymbol,
     Delay,
     RateOf,
@@ -47,6 +48,44 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+
+def _csymbol_function_calls(
+    expr: sp.Basic, function: type[CFunction]
+) -> list[sp.Function]:
+    """The calls of the given SBML csymbol function (e.g., ``rateOf``) in
+    the given expression.
+
+    The function is identified by its definition URL, since parsed calls
+    are only instances of the respective ``CFunction`` subclass if the
+    ``<csymbol>`` has the default name.
+    """
+    return [
+        call
+        for call in expr.atoms(sp.Function)
+        if getattr(call.func, "definition_url", None)
+        == function.DEFINITION_URL
+    ]
+
+
+def _contains_ast_type(node: libsbml.ASTNode, ast_type: int) -> bool:
+    """Whether the given AST contains a node of the given type."""
+    return node.getType() == ast_type or any(
+        _contains_ast_type(node.getChild(i), ast_type)
+        for i in range(node.getNumChildren())
+    )
+
+
+def _local_parameter_ids(kinetic_law: libsbml.KineticLaw) -> set[str]:
+    """IDs of the local parameters of the given kinetic law, which shadow
+    global entities with the same IDs in its math."""
+    return {
+        parameter.getId()
+        for parameter in (
+            *kinetic_law.getListOfLocalParameters(),
+            *kinetic_law.getListOfParameters(),
+        )
+    }
 
 
 def _petab_to_sbml_math(expr: sp.Basic) -> sp.Basic:
@@ -675,18 +714,19 @@ class ExperimentsToSbmlConverter:
             for change in self._condition_changes[condition_id]
         ]
 
-    def _get_math_dependencies(self, expr: sp.Basic) -> set[str]:
+    def _get_math_dependencies(
+        self, expr: sp.Basic, local_ids: set[str] = frozenset()
+    ) -> set[str]:
         """IDs of the entities that an SBML math expression reads, including,
-        for ``rateOf(x)``, the entities that determine the rate of ``x``."""
+        for ``rateOf(x)``, the entities that determine the rate of ``x``.
+
+        :param local_ids: IDs that refer to local parameters in ``expr``.
+        """
         model = self._model
-        dependencies = {str(symbol) for symbol in expr.free_symbols}
-        for rate_of in expr.atoms(sp.Function):
-            # `sbml_math_to_sympy` may return `rateOf` as undefined function
-            if not (
-                isinstance(rate_of, RateOf)
-                or getattr(rate_of.func, "__name__", None) == "rateOf"
-            ):
-                continue
+        dependencies = {
+            str(symbol) for symbol in expr.free_symbols
+        } - local_ids
+        for rate_of in _csymbol_function_calls(expr, RateOf):
             entity_id = str(rate_of.args[0])
             if (rule := model.getRateRuleByVariable(entity_id)) is not None:
                 dependencies |= self._get_element_dependencies(rule)
@@ -737,11 +777,12 @@ class ExperimentsToSbmlConverter:
             for reaction in model.getListOfReactions():
                 if (
                     reaction.isSetKineticLaw()
-                    and reaction.getKineticLaw().isSetMath()
+                    and (kinetic_law := reaction.getKineticLaw()).isSetMath()
                 ):
                     definitions.setdefault(reaction.getId(), set()).update(
                         self._get_math_dependencies(
-                            sbml_math_to_sympy(reaction.getKineticLaw())
+                            sbml_math_to_sympy(kinetic_law),
+                            local_ids=_local_parameter_ids(kinetic_law),
                         )
                     )
             # an algebraic rule may determine any non-constant entity it
@@ -865,12 +906,22 @@ class ExperimentsToSbmlConverter:
             # arguments of `delay`, which would return pre-jump values after
             #  the jump
             jump_sensitive |= {
-                str(symbol)
+                entity_id
                 for element in model.getListOfAllElements()
-                if hasattr(element, "isSetMath") and element.isSetMath()
-                for delay_ in sbml_math_to_sympy(element).atoms(sp.Function)
-                if isinstance(delay_.func, Delay)
-                for symbol in delay_.free_symbols
+                if hasattr(element, "isSetMath")
+                and element.isSetMath()
+                and _contains_ast_type(
+                    element.getMath(), libsbml.AST_FUNCTION_DELAY
+                )
+                for delay_ in _csymbol_function_calls(
+                    sbml_math_to_sympy(element), Delay
+                )
+                for entity_id in self._get_math_dependencies(
+                    delay_,
+                    local_ids=_local_parameter_ids(element)
+                    if isinstance(element, libsbml.KineticLaw)
+                    else frozenset(),
+                )
             }
             candidates -= differing & self._get_dependencies(jump_sensitive)
 
