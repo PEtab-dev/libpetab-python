@@ -784,7 +784,7 @@ class ExperimentsToSbmlConverter:
         Therefore, to correctly implement a PEtab change of a compartment size
         in SBML, we need to compensate for the automatic update of species
         concentrations by adding event assignments for all contained
-        concentration-based species.
+        concentration-based species, except for assignment rule targets.
 
         :param event: The SBML event to which the assignments should be added.
         :param changes: The PEtab condition changes that are to be applied
@@ -792,6 +792,20 @@ class ExperimentsToSbmlConverter:
         """
         _add_assignment = ExperimentsToSbmlConverter._add_assignment
         sbml_model = event.getModel()
+        assignment_rule_targets = {
+            rule.getVariable()
+            for rule in sbml_model.getListOfRules()
+            if rule.isAssignment()
+        }
+
+        def needs_volume_compensation(species: libsbml.Species) -> bool:
+            """Whether the event must keep the species' concentration
+            when its compartment is resized."""
+            return (
+                not species.getHasOnlySubstanceUnits()
+                and species.getId() not in assignment_rule_targets
+            )
+
         # collect IDs of compartments that are changed in this period
         changed_compartments = {
             change.target_id
@@ -831,7 +845,7 @@ class ExperimentsToSbmlConverter:
                     species.getId()
                     for species in sbml_model.getListOfSpecies()
                     if species.getCompartment() == change.target_id
-                    and not species.getHasOnlySubstanceUnits()
+                    and needs_volume_compensation(species)
                 ]
                 for species_id in conc_species:
                     if species_change := next(
@@ -855,7 +869,7 @@ class ExperimentsToSbmlConverter:
             elif (
                 target_type != libsbml.SBML_SPECIES
                 or sbml_target.getCompartment() not in changed_compartments
-                or sbml_target.getHasOnlySubstanceUnits() is True
+                or not needs_volume_compensation(sbml_target)
             ):
                 # Handle any changes other than compartments and
                 #  concentration-based species inside resized compartments
