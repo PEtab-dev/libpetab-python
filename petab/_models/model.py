@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import abc
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -149,6 +149,15 @@ class Model(abc.ABC):
             entity classification yet.
         """
         return next(iter(self._iter_entities([id_])), None)
+
+    def _get_model_entity_checker(self) -> Callable[[str], bool]:
+        """Get a function that checks whether an ID is a model entity ID.
+
+        Equivalent to :meth:`has_entity_with_id`, but possibly faster for
+        checking many IDs. The model must not be changed while the returned
+        function is used.
+        """
+        return self.has_entity_with_id
 
     def _iter_entities(
         self, ids: Iterable[str] | None = None

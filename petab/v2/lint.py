@@ -605,12 +605,15 @@ class CheckGloballyUniqueIds(ValidationTask):
                 if len(problem.models) == 1
                 else f"entity of model `{model.model_id}`"
             )
-            for id_ in sorted(ids_by_model.get(model, ())):
+            if not (ids := ids_by_model.get(model)):
+                continue
+            is_model_entity = model._get_model_entity_checker()
+            for id_ in sorted(ids):
                 unmodeled = id_ in unmodeled_ids
                 # a parameter table entry for a model entity is no clash
                 if definitions.get(id_) == ["parameter ID"] and not unmodeled:
                     continue
-                if not model.has_entity_with_id(id_):
+                if not is_model_entity(id_):
                     continue
                 if unmodeled and unmodeled_source not in definitions[id_]:
                     definitions[id_].append(unmodeled_source)
