@@ -776,12 +776,11 @@ class CheckExperimentConditionsExist(ValidationTask):
         messages = []
         available_conditions = {c.id for c in problem.conditions}
         if problem.extensions.sciml:
-            available_conditions |= {
-                key
-                for array_data in problem.extensions.sciml.array_data_files
-                for input_array in array_data.inputs.values()
-                for key in input_array
-            }
+            # Conditions may also be defined by naming array data
+            #  (PEtab SciML extension)
+            available_conditions |= (
+                problem.extensions.sciml._get_array_data_condition_ids()
+            )
         for experiment in problem.experiments:
             missing_conditions = (
                 set(

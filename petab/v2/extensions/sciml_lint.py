@@ -33,9 +33,6 @@ __all__ = [
 #: Placeholder used in messages when a neural network has no ID.
 MISSING_NN_ID = "MISSING ID"
 
-#: Prefix of IDs reserved for entities added by PEtab converters.
-RESERVED_ID_PREFIX = "_petab_"
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -120,25 +117,17 @@ def _array_parameter_layers(problem: core.Problem) -> dict[str, set[str]]:
     return result
 
 
-def _initial_condition_ids(problem: core.Problem) -> set[str]:
-    """Condition IDs applied at the start of any experiment.
+def _first_period_condition_ids(problem: core.Problem) -> dict[str, set[str]]:
+    """Condition IDs applied at the start of each experiment.
 
-    IDs starting with ``_petab_`` are excluded. They are reserved for
-    conditions added by :class:`petab.v2.converters.ExperimentsToSbmlConverter`
-    (e.g., to set the pre-equilibration indicator), which never select
-    array data.
+    Returns a dict mapping experiment ID to the condition IDs of its first
+    period. Experiments without periods are omitted.
     """
-    condition_ids: set[str] = set()
-    for experiment in problem.experiments:
-        if not experiment.periods:
-            continue
-        first_period = experiment.sorted_periods[0]
-        condition_ids.update(
-            condition_id
-            for condition_id in first_period.condition_ids
-            if not condition_id.startswith(RESERVED_ID_PREFIX)
-        )
-    return condition_ids
+    return {
+        experiment.id: set(experiment.sorted_periods[0].condition_ids)
+        for experiment in problem.experiments
+        if experiment.periods
+    }
 
 
 def _is_array_value(value) -> bool:
@@ -406,27 +395,57 @@ class CheckSciMLConditionTable(lint.ValidationTask):
 
 
 class CheckArrayDataFiles(lint.ValidationTask):
-    """Validate SciML array data files."""
+    """Validate SciML array data files.
+
+    For each input with array data, checks that the first period of every
+    experiment selects exactly one dataset, unless the input has a global
+    dataset (``0``).
+
+    A dataset is selected if any of the condition IDs it is named after is
+    one of the condition IDs of the period. Other condition IDs of the
+    period, e.g., ones from the condition table, are not required to name a
+    dataset. That every condition ID is defined, either in the condition
+    table or by naming a dataset, is checked by
+    :class:`petab.v2.lint.CheckExperimentConditionsExist`.
+    """
 
     def run(self, problem: core.Problem) -> lint.ValidationIssue | None:
         messages = []
 
-        initial_conditions = _initial_condition_ids(problem)
+        first_periods = _first_period_condition_ids(problem)
 
+        # input ID -> dataset name -> condition IDs it is named after,
+        #  across all array data files
+        datasets: dict[str, dict[str, set[str]]] = {}
         for array_data in problem.extensions.sciml.array_data_files:
             for input_id, input_data in array_data.inputs.items():
-                covered: set[str] = set()
-                for condition_ids_str in input_data:
-                    if condition_ids_str == ALL_CONDITION_IDS:
-                        covered = set(initial_conditions)
-                        break
-                    covered.update(condition_ids_str.split(";"))
+                datasets.setdefault(input_id, {}).update(
+                    {name: set(name.split(";")) for name in input_data}
+                )
 
-                if missing := (initial_conditions - covered):
+        for input_id, input_datasets in datasets.items():
+            if ALL_CONDITION_IDS in input_datasets:
+                continue
+            for experiment_id, condition_ids in first_periods.items():
+                selected = sorted(
+                    name
+                    for name, dataset_condition_ids in input_datasets.items()
+                    if dataset_condition_ids & condition_ids
+                )
+                if not selected:
                     messages.append(
-                        f"Array data input `{input_id}` does not define "
-                        "arrays for all initial PEtab conditions. Missing: "
-                        f"{missing}."
+                        f"Array data input `{input_id}` does not define an "
+                        f"array for experiment `{experiment_id}`: none of "
+                        "the condition IDs of its first period "
+                        f"{sorted(condition_ids)} name a dataset."
+                    )
+                elif len(selected) > 1:
+                    messages.append(
+                        f"Array data input `{input_id}` defines multiple "
+                        f"arrays for experiment `{experiment_id}`: the "
+                        "condition IDs of its first period "
+                        f"{sorted(condition_ids)} select the datasets "
+                        f"{selected}."
                     )
 
         if messages:
