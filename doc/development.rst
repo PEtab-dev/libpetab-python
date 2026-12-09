@@ -84,6 +84,11 @@ have been downloaded via:
 
     uv run --no-project python -P tests/models/fetch_bngl_corpus.py
 
+Tests of BNGL models are skipped unless
+`BioNetGen <https://github.com/RuleWorld/bionetgen/releases>`_
+is available, i.e., ``BNG2.pl`` is found via the ``BNGPATH``
+environment variable or ``PATH``.
+
 Style guide
 -----------
 

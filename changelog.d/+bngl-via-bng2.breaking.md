@@ -1,0 +1,11 @@
+BNGL models are now read via BioNetGen's `BNG2.pl`, which is required to
+query them, e.g., for validation. `BNG2.pl` is located via `BNGPATH` or
+`PATH`. Model entities are what BNG reads: parameters that BNG treats as
+functions (e.g., because they refer to observables) are functions, not
+parameters, and are thus no valid condition targets or parameter table
+entries. Seed species are referred to by their names in the generated
+network (e.g., `@c::A(b,s~u)` for `A(s~u,b)@c`, `$X()` for a fixed `$X`).
+`BnglModel.is_valid` raises a `RuntimeError` if `BNG2.pl` is not
+available or fails for reasons other than an invalid model.
+Querying an invalid model raises the new `BngError`
+([#663](https://github.com/PEtab-dev/libpetab-python/pull/663))
