@@ -42,6 +42,20 @@ jobs:
     - name: Fetch BNGL test corpus
       run: uv run --no-project python -P tests/models/fetch_bngl_corpus.py
 
+    - name: Install BioNetGen
+      if: matrix.platform == 'ubuntu-latest'
+      env:
+        BNG_URL: https://github.com/RuleWorld/bionetgen/releases/download/BioNetGen-2.9.5/BioNetGen-2.9.5-linux.tar.gz
+        BNG_SHA256: 857aae078d30e02c47a54db02f1d94c565abb96c0c0b9dc2a582eba91ee2deca
+      run: |
+        curl -fsSL -o "$RUNNER_TEMP/bng.tar.gz" "$BNG_URL"
+        echo "$BNG_SHA256  $RUNNER_TEMP/bng.tar.gz" | sha256sum -c -
+        mkdir "$RUNNER_TEMP/bng"
+        tar -xzf "$RUNNER_TEMP/bng.tar.gz" -C "$RUNNER_TEMP/bng"
+        BNG2=$(find "$RUNNER_TEMP/bng" -name BNG2.pl -print -quit)
+        test -n "$BNG2"
+        echo "BNGPATH=$(dirname "$BNG2")" >> "$GITHUB_ENV"
+
     - name: Unit tests
       run: |
         uv sync --no-default-groups --group test
