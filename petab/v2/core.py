@@ -1465,7 +1465,7 @@ class Problem:
         extensions: ProblemExtensions = None,
         config: ProblemConfig = None,
     ):
-        from ..v2.lint import default_validation_tasks, sciml_validation_tasks
+        from ..v2 import lint
 
         self.config = config
         self.models: list[Model] = models or []
@@ -1474,12 +1474,13 @@ class Problem:
             and config.extensions
             and config.extensions.get(C.EXT_ID_SCIML)
         ):
+            # only accessed for SciML problems: imports petab_sciml
             self.validation_tasks: list[ValidationTask] = (
-                sciml_validation_tasks.copy()
+                lint.sciml_validation_tasks.copy()
             )
         else:
             self.validation_tasks: list[ValidationTask] = (
-                default_validation_tasks.copy()
+                lint.default_validation_tasks.copy()
             )
 
         self.observable_tables = observable_tables or [ObservableTable()]
