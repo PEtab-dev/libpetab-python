@@ -26,3 +26,11 @@ repos:
       args:
         - --config
         - pyproject.toml
+- repo: local
+  hooks:
+  - id: readme-absolute-links
+    name: README.md links must be absolute (relative links break on PyPI)
+    language: pygrep
+    # inline links, reference definitions, HTML src/href
+    entry: '\]\((?!https?://|#|mailto:)|^\s*\[[^\]]+\]:\s*(?!\s|https?://|#|mailto:)|(src|href)=["'']?(?!["''\s>]|https?://|#|mailto:)'
+    files: ^README\.md$

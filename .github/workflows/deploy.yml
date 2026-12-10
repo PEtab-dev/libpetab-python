@@ -16,6 +16,9 @@ jobs:
     steps:
     - name: Check out repository
       uses: actions/checkout@v7
+      with:
+        # setuptools-scm derives the version from git tags
+        fetch-depth: 0
     - name: Install uv
       uses: astral-sh/setup-uv@v10.0.1
 

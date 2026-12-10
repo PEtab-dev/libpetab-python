@@ -1,3 +1,11 @@
 recursive-include petab/schemas *.yaml
 recursive-include petab/v1/visualize/templates *
 recursive-exclude tests *
+# setuptools-scm adds all tracked files by default
+prune doc
+prune changelog.d
+prune .github
+exclude .coveragerc .pre-commit-config.yaml .pylintrc .readthedocs.yaml
+exclude pytest.ini .gitignore
+exclude .git_archival.txt
+exclude .gitattributes

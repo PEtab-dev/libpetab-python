@@ -66,4 +66,4 @@ at our GitHub [issue tracker](https://github.com/PEtab-dev/libpetab-python/issue
 ## Contributing
 
 Contributions and feedback to this package are very welcome, see our
-[contribution guide](CONTRIBUTING.md).
+[contribution guide](https://github.com/PEtab-dev/libpetab-python/blob/main/CONTRIBUTING.md).

@@ -12,6 +12,20 @@ Versioning
 We use `Semantic Versioning <http://semver.org/>`_ with the modifications
 described under :ref:`deprecation_policy`.
 
+The package version is derived from the git tags
+by `setuptools-scm <https://setuptools-scm.readthedocs.io/>`__.
+Therefore, a development checkout needs the release tags.
+Without them (e.g., in a shallow clone or a fork without tags),
+the version falls back to ``0.1.devN``, and ``uv sync`` fails because some
+test dependencies require a newer petab version.
+To fetch the tags, run:
+
+.. code-block:: bash
+
+    git fetch --tags https://github.com/PEtab-dev/libpetab-python.git
+
+In a shallow clone, add ``--unshallow``.
+
 .. _deprecation_policy:
 
 Deprecation policy
@@ -37,9 +51,7 @@ as long as current NumPy releases support it.
 Release process
 ---------------
 
-1. Update the version number in ``petab/version.py``.
-
-2. Collect the changelog entries from ``changelog.d/`` into
+1. Collect the changelog entries from ``changelog.d/`` into
    ``CHANGELOG.md`` by running
    `towncrier <https://towncrier.readthedocs.io/>`__
    (included in the ``test`` dependency group) from the repository root:
@@ -57,14 +69,17 @@ Release process
    For a new minor version, add a ``## X.Y series`` heading and move the
    ``<!-- towncrier release notes start -->`` marker below it.
 
-3. Create a pull request with these changes to ``main``.
+2. Create a pull request with these changes to ``main``.
 
-4. Once the pull request is merged, create a new release on GitHub.
+3. Once the pull request is merged, create a new release on GitHub.
    Make sure to set the tag to the version number prefixed with 'v'
    (e.g., ``v1.0.0``), and the release title to ``libpetab-python $RELEASE_TAG``
    (e.g., ``libpetab-python v1.0.0``).
+   The package version is derived from this tag
+   by `setuptools-scm <https://setuptools-scm.readthedocs.io/>`__;
+   there is no version number to update in the code.
 
-5. Check that the release is now available on PyPI.
+4. Check that the release is now available on PyPI.
    The upload to PyPI is performed automatically by a GitHub Actions workflow,
    which may take a few minutes to complete.
 
