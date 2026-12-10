@@ -8,7 +8,6 @@ from collections.abc import Iterable, Sequence
 from math import nan
 from numbers import Number
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
 from warnings import warn
 
 import pandas as pd
@@ -23,7 +22,6 @@ from . import (
     parameter_mapping,
     parameters,
     sampling,
-    sbml,
     yaml,
 )
 from .C import *
@@ -31,10 +29,6 @@ from .models import MODEL_TYPE_SBML
 from .models.model import Model, model_factory
 from .models.sbml_model import SbmlModel
 from .yaml import get_path_prefix
-
-if TYPE_CHECKING:
-    import libsbml
-
 
 __all__ = ["Problem"]
 
@@ -62,18 +56,12 @@ class Problem:
         observable_df: PEtab observable table
         visualization_df: PEtab visualization table
         model: The underlying model
-        sbml_reader: Stored to keep object alive (deprecated).
-        sbml_document: Stored to keep object alive (deprecated).
-        sbml_model: PEtab SBML model (deprecated)
     """
 
     def __init__(
         self,
-        sbml_model: libsbml.Model = None,
-        sbml_reader: libsbml.SBMLReader = None,
-        sbml_document: libsbml.SBMLDocument = None,
+        *,
         model: Model = None,
-        model_id: str | None = None,
         condition_df: pd.DataFrame = None,
         measurement_df: pd.DataFrame = None,
         parameter_df: pd.DataFrame = None,
@@ -86,30 +74,6 @@ class Problem:
         self.parameter_df: pd.DataFrame | None = parameter_df
         self.visualization_df: pd.DataFrame | None = visualization_df
         self.observable_df: pd.DataFrame | None = observable_df
-
-        if any(
-            (sbml_model, sbml_document, sbml_reader),
-        ):
-            warn(
-                "Passing `sbml_model`, `sbml_document`, or `sbml_reader` "
-                "to petab.v1.Problem is deprecated and will be removed in a "
-                "future version. Use `model=petab.v1.models.sbml_model."
-                "SbmlModel(...)` instead.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            if model:
-                raise ValueError(
-                    "Must only provide one of (`sbml_model`, "
-                    "`sbml_document`, `sbml_reader`) or `model`."
-                )
-
-            model = SbmlModel(
-                sbml_model=sbml_model,
-                sbml_reader=sbml_reader,
-                sbml_document=sbml_document,
-                model_id=model_id,
-            )
 
         if model is not None and model.type_id != MODEL_TYPE_SBML:
             warn(
@@ -179,17 +143,16 @@ class Problem:
         )
 
     @staticmethod
-    def from_files(
+    def _from_files(
         sbml_file: str | Path | None = None,
         condition_file: str | Path | Iterable[str | Path] | None = None,
         measurement_file: str | Path | Iterable[str | Path] | None = None,
         parameter_file: str | Path | Iterable[str | Path] | None = None,
         visualization_files: str | Path | Iterable[str | Path] | None = None,
         observable_files: str | Path | Iterable[str | Path] | None = None,
-        model_id: str | None = None,
     ) -> Problem:
         """
-        Factory method to load model and tables from files.
+        Load model and tables from files.
 
         Arguments:
             sbml_file: PEtab SBML model
@@ -198,19 +161,9 @@ class Problem:
             parameter_file: PEtab parameter table
             visualization_files: PEtab visualization tables
             observable_files: PEtab observables tables
-            model_id: PEtab ID of the model
         """
-        warn(
-            "petab.v1.Problem.from_files is deprecated and will be removed "
-            "in a future version. Use `petab.v1.Problem.from_yaml instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-
         model = (
-            model_factory(sbml_file, MODEL_TYPE_SBML, model_id=model_id)
-            if sbml_file
-            else None
+            model_factory(sbml_file, MODEL_TYPE_SBML) if sbml_file else None
         )
 
         condition_df = (
@@ -481,7 +434,7 @@ class Problem:
 
     def to_files(
         self,
-        sbml_file: None | str | Path = None,
+        *,
         condition_file: None | str | Path = None,
         measurement_file: None | str | Path = None,
         parameter_file: None | str | Path = None,
@@ -502,7 +455,6 @@ class Problem:
         visualization tables, they will be merged and written to a single file.
 
         Arguments:
-            sbml_file: SBML model destination (deprecated)
             model_file: Model destination
             condition_file: Condition table destination
             measurement_file: Measurement table destination
@@ -523,22 +475,6 @@ class Problem:
             ValueError:
                 If a destination was provided for a non-existing entity.
         """
-        if sbml_file:
-            warn(
-                "The `sbml_file` argument is deprecated and will be "
-                "removed in a future version. Use `model_file` instead.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-
-            if model_file:
-                raise ValueError(
-                    "Must provide either `sbml_file` or "
-                    "`model_file` argument, but not both."
-                )
-
-            model_file = sbml_file
-
         if prefix_path is not None:
             prefix_path = Path(prefix_path)
 
@@ -626,17 +562,6 @@ class Problem:
         See :py:func:`petab.v1.parameters.get_optimization_parameters`.
         """
         return parameters.get_optimization_parameter_scaling(self.parameter_df)
-
-    def get_model_parameters(self) -> list[str] | dict[str, float]:
-        """See :py:func:`petab.v1.sbml.get_model_parameters`"""
-        warn(
-            "petab.v1.Problem.get_model_parameters is deprecated and will be "
-            "removed in a future version.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-
-        return sbml.get_model_parameters(self.sbml_model)
 
     def get_observable_ids(self) -> list[str]:
         """
