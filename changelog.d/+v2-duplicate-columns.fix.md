@@ -7,4 +7,4 @@ were silently accepted: with duplicate `conditionId` columns,
 `ExperimentTable.from_df` used the column names as condition IDs, and
 `HybridizationTable.from_df` used the last of the duplicate
 columns. `petablint` reports this error without a traceback
-([#TODO](https://github.com/PEtab-dev/libpetab-python/pull/TODO))
+([#669](https://github.com/PEtab-dev/libpetab-python/pull/669))
