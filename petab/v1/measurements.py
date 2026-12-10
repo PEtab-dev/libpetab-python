@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .._utils import READ_CSV_FLOAT_KWARGS, READ_CSV_NA_KWARGS_V1
+from .._utils import READ_CSV_FLOAT_KWARGS, READ_CSV_NA_KWARGS_V1, _read_tsv
 from . import core, lint, observables
 from .C import *
 
@@ -41,9 +41,9 @@ def get_measurement_df(
         return measurement_file
 
     if isinstance(measurement_file, str | Path):
-        measurement_file = pd.read_csv(
+        measurement_file = _read_tsv(
             measurement_file,
-            sep="\t",
+            "measurement",
             **READ_CSV_FLOAT_KWARGS,
             **READ_CSV_NA_KWARGS_V1,
         )

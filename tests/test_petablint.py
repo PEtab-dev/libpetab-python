@@ -117,12 +117,14 @@ def test_petablint_composite_missing_file(tmp_path, monkeypatch, caplog):
 
 
 @pytest.mark.filterwarnings("ignore:Parameter scales:UserWarning")
-def test_petablint_duplicate_columns(tmp_path, monkeypatch, caplog):
+@pytest.mark.parametrize("version", [1, 2])
+def test_petablint_duplicate_columns(version, tmp_path, monkeypatch, caplog):
     """Duplicate columns are reported directly, naming the table and file."""
-    v1_yaml = tmp_path / "v1" / "Fujita.yaml"
-    shutil.copytree(EXAMPLE_DIR / "example_Fujita", v1_yaml.parent)
-    petab1to2(v1_yaml, tmp_path / "v2")
-    yaml_file = tmp_path / "v2" / "Fujita.yaml"
+    yaml_file = tmp_path / "v1" / "Fujita.yaml"
+    shutil.copytree(EXAMPLE_DIR / "example_Fujita", yaml_file.parent)
+    if version == 2:
+        petab1to2(yaml_file, tmp_path / "v2")
+        yaml_file = tmp_path / "v2" / "Fujita.yaml"
     table_file = yaml_file.parent / "Fujita_observables.tsv"
     header, rest = table_file.read_text().split("\n", 1)
     table_file.write_text(f"{header}\tobservableId\n{rest}")
@@ -134,7 +136,9 @@ def test_petablint_duplicate_columns(tmp_path, monkeypatch, caplog):
     # the file path may mix path separators on Windows
     assert re.search(
         r"Observable table has duplicate column\(s\): observableId\. "
-        r"File: .*[/\\]v2[/\\]Fujita_observables\.tsv$",
+        rf"File: .*[/\\]v{version}[/\\]Fujita_observables\.tsv$",
         caplog.text,
         re.MULTILINE,
     )
+    # reported directly, without re-reading the files to find the culprit
+    assert "Failed to load PEtab problem" not in caplog.text

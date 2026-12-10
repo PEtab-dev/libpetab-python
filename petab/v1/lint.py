@@ -14,6 +14,8 @@ import sympy as sp
 
 import petab.v1 as petab
 
+from .._exceptions import DuplicateColumnsError
+from .._utils import _duplicates
 from . import core, measurements, parameters
 from .C import *
 from .math import sympify_petab
@@ -58,8 +60,25 @@ __all__ = [
 _petab_id_pattern = re.compile(r"^[a-zA-Z_]\w*$")
 
 
+def _check_unique_columns(df: pd.DataFrame, name: str) -> None:
+    """Check that the column names are unique.
+
+    Index names are not considered, since ``set_index(..., drop=False)``
+    is common.
+
+    Arguments:
+        df: Dataframe to check
+        name: Name of the DataFrame to be included in error message
+
+    Raises:
+          AssertionError: if a column name occurs more than once
+    """
+    if duplicates := _duplicates(df.columns):
+        raise AssertionError(str(DuplicateColumnsError(name, duplicates)))
+
+
 def _check_df(df: pd.DataFrame, req_cols: Iterable, name: str) -> None:
-    """Check if given columns are present in DataFrame
+    """Check if given columns are present in DataFrame and are unique
 
     Arguments:
         df: Dataframe to check
@@ -67,8 +86,9 @@ def _check_df(df: pd.DataFrame, req_cols: Iterable, name: str) -> None:
         name: Name of the DataFrame to be included in error message
 
     Raises:
-          AssertionError: if a column is missing
+          AssertionError: if a column is missing or not unique
     """
+    _check_unique_columns(df, name)
     if missing_cols := set(req_cols) - set(df.columns.values):
         raise AssertionError(
             f"{name.capitalize()} table requires the columns {missing_cols}."
@@ -1011,6 +1031,26 @@ def lint_problem(problem: "petab.Problem") -> bool:
 
     # pylint: disable=too-many-statements
     errors_occurred = False
+
+    # Duplicate columns would break, or silently affect, the checks below,
+    #  including cross-table checks
+    for name, df in (
+        ("condition", problem.condition_df),
+        ("observable", problem.observable_df),
+        ("measurement", problem.measurement_df),
+        ("parameter", problem.parameter_df),
+        ("visualization", problem.visualization_df),
+    ):
+        if df is None:
+            continue
+        try:
+            _check_unique_columns(df, name)
+        except AssertionError as e:
+            logger.error(e)
+            errors_occurred = True
+    if errors_occurred:
+        logger.error("Not OK")
+        return errors_occurred
 
     # Run checks on individual files
     if problem.model is not None:

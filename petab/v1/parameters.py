@@ -14,7 +14,7 @@ import libsbml
 import numpy as np
 import pandas as pd
 
-from .._utils import READ_CSV_FLOAT_KWARGS, READ_CSV_NA_KWARGS_V1
+from .._utils import READ_CSV_FLOAT_KWARGS, READ_CSV_NA_KWARGS_V1, _read_tsv
 from . import conditions, core, lint, measurements, observables
 from .C import *
 from .models import Model
@@ -59,9 +59,9 @@ def get_parameter_df(
     if isinstance(parameter_file, pd.DataFrame):
         parameter_df = parameter_file
     elif isinstance(parameter_file, str | Path):
-        parameter_df = pd.read_csv(
+        parameter_df = _read_tsv(
             parameter_file,
-            sep="\t",
+            "parameter",
             **READ_CSV_FLOAT_KWARGS,
             **READ_CSV_NA_KWARGS_V1,
         )

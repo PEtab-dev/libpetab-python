@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import subprocess
 from math import nan
@@ -1048,3 +1049,76 @@ def test_check_positive_bounds_for_scaled_parameters():
 
     with pytest.raises(AssertionError, match="positive"):
         lint.check_parameter_df(parameter_df)
+
+
+_FUJITA_DIR = Path(__file__).parents[2] / "doc" / "example" / "example_Fujita"
+
+
+@pytest.mark.parametrize(
+    "table, file_name",
+    [
+        ("condition", "Fujita_experimentalCondition.tsv"),
+        ("measurement", "Fujita_measurementData.tsv"),
+        ("observable", "Fujita_observables.tsv"),
+        ("parameter", "Fujita_parameters.tsv"),
+        ("visualization", "Fujita_visuSpec_small.tsv"),
+        ("simulation", "Fujita_simulatedData.tsv"),
+    ],
+)
+def test_read_duplicate_columns(table, file_name, tmp_path):
+    """Duplicate columns in table files are reported."""
+    df = pd.read_csv(_FUJITA_DIR / file_name, sep="\t")
+    reader = getattr(petab, f"get_{table}_df")
+    file = tmp_path / "table.tsv"
+    df.to_csv(file, sep="\t", index=False)
+    reader(file)
+
+    for column in df.columns:
+        # `pandas.read_csv` would rename the duplicate to `<column>.1`
+        dup_df = pd.concat([df, df[[column]]], axis=1)
+        dup_df.to_csv(file, sep="\t", index=False)
+        with pytest.raises(
+            petab.DuplicateColumnsError,
+            match=f"^{table.capitalize()} table has duplicate column.*: "
+            f"{re.escape(column)}\\. File: .*table\\.tsv$",
+        ) as exc_info:
+            reader(file)
+        assert exc_info.value.table == table
+        assert exc_info.value.duplicate_columns == [column]
+
+    # columns that only look like renamed duplicates are fine
+    df.assign(**{f"{df.columns[0]}.1": "x"}).to_csv(
+        file, sep="\t", index=False
+    )
+    reader(file)
+
+
+@pytest.mark.parametrize(
+    "table",
+    ["condition", "observable", "measurement", "parameter", "visualization"],
+)
+def test_lint_problem_duplicate_columns(table, caplog):
+    """Duplicate columns are reported by lint_problem, not raised."""
+    problem = petab.Problem.from_yaml(_FUJITA_DIR / "Fujita.yaml")
+    problem.visualization_df = petab.get_visualization_df(
+        _FUJITA_DIR / "visuSpecs" / "Fujita_visuSpec_2.tsv"
+    )
+    df = getattr(problem, f"{table}_df")
+    assert not lint.lint_problem(problem)
+
+    for column in df.columns:
+        dup_df = pd.concat([df, df[[column]]], axis=1)
+        caplog.clear()
+        setattr(problem, f"{table}_df", dup_df)
+        assert lint.lint_problem(problem)
+        assert (
+            f"{table.capitalize()} table has duplicate column(s): {column}."
+            in caplog.text
+        )
+        if table == "visualization":
+            # there is no `check_visualization_df`
+            continue
+        with pytest.raises(
+            AssertionError, match=f"duplicate column.*: {re.escape(column)}"
+        ):
+            getattr(lint, f"check_{table}_df")(dup_df)

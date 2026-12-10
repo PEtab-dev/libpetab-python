@@ -1,6 +1,6 @@
 """Version-independent PEtab exceptions.
 
-Re-exported by :mod:`petab.v2`.
+Re-exported by :mod:`petab.v1` and :mod:`petab.v2`.
 """
 
 __all__ = ["DuplicateColumnsError", "TableError"]
