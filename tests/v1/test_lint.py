@@ -1,6 +1,9 @@
+import io
 import os
+import re
 import subprocess
 from math import nan
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -973,3 +976,76 @@ def test_check_positive_bounds_for_scaled_parameters():
 
     with pytest.raises(AssertionError, match="positive"):
         lint.check_parameter_df(parameter_df)
+
+
+_FUJITA_DIR = Path(__file__).parents[2] / "doc" / "example" / "example_Fujita"
+
+
+@pytest.mark.parametrize(
+    "reader, file_name",
+    [
+        (petab.get_condition_df, "Fujita_experimentalCondition.tsv"),
+        (petab.get_measurement_df, "Fujita_measurementData.tsv"),
+        (petab.get_observable_df, "Fujita_observables.tsv"),
+        (petab.get_parameter_df, "Fujita_parameters.tsv"),
+        (petab.get_visualization_df, "Fujita_visuSpec_small.tsv"),
+        (petab.get_simulation_df, "Fujita_simulatedData.tsv"),
+        (petab.get_mapping_df, None),
+    ],
+)
+def test_read_duplicate_columns(reader, file_name, tmp_path):
+    """Duplicate columns in table files are reported."""
+    if file_name is None:
+        df = pd.DataFrame({PETAB_ENTITY_ID: ["a"], MODEL_ENTITY_ID: ["b"]})
+    else:
+        df = pd.read_csv(_FUJITA_DIR / file_name, sep="\t")
+    file = tmp_path / "table.tsv"
+    df.to_csv(file, sep="\t", index=False)
+    reader(file)
+
+    for column in df.columns:
+        # `pandas.read_csv` would rename the duplicate to `<column>.1`
+        pd.concat([df, df[[column]]], axis=1).to_csv(
+            file, sep="\t", index=False
+        )
+        with pytest.raises(
+            ValueError,
+            match=f"duplicate column.*: {re.escape(column)}\\. "
+            f"File: .*table\\.tsv$",
+        ):
+            reader(file)
+
+    # columns that only look like renamed duplicates are fine
+    df.assign(**{f"{df.columns[0]}.1": "x"}).to_csv(
+        file, sep="\t", index=False
+    )
+    reader(file)
+
+    # buffers are still supported where they were before
+    if reader in (petab.get_visualization_df, petab.get_simulation_df):
+        buffer = io.StringIO(df.to_csv(sep="\t", index=False))
+        assert len(reader(buffer)) == len(df)
+
+
+@pytest.mark.parametrize(
+    "table", ["condition", "observable", "measurement", "parameter"]
+)
+def test_lint_problem_duplicate_columns(table, caplog):
+    """Duplicate columns are reported by lint_problem, not raised."""
+    problem = petab.Problem.from_yaml(_FUJITA_DIR / "Fujita.yaml")
+    df = getattr(problem, f"{table}_df")
+    assert not lint.lint_problem(problem)
+
+    for column in df.columns:
+        dup_df = pd.concat([df, df[[column]]], axis=1)
+        caplog.clear()
+        setattr(problem, f"{table}_df", dup_df)
+        assert lint.lint_problem(problem)
+        assert (
+            f"{table.capitalize()} table has duplicate column(s): {column}."
+            in caplog.text
+        )
+        with pytest.raises(
+            AssertionError, match=f"duplicate column.*: {re.escape(column)}"
+        ):
+            getattr(lint, f"check_{table}_df")(dup_df)
