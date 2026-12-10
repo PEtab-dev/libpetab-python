@@ -62,8 +62,8 @@ _petab_id_pattern = re.compile(r"^[a-zA-Z_]\w*$")
 def _check_unique_columns(df: pd.DataFrame, name: str) -> None:
     """Check that the column names are unique.
 
-    Index names are not considered, as, e.g., ``set_index(..., drop=False)``
-    is common and not ambiguous.
+    Index names are not considered, since ``set_index(..., drop=False)``
+    is common.
 
     Arguments:
         df: Dataframe to check
