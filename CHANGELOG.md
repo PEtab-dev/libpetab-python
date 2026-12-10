@@ -7,6 +7,277 @@ Changes that are not released yet are collected in
 
 <!-- towncrier release notes start -->
 
+### 0.11.0
+
+**Breaking changes**
+
+General:
+* `sympify_petab` returns top-level Boolean expressions as numeric
+  expressions, e.g., `x > 0` as `Piecewise((1.0, x > 0), (0.0, True))`
+  instead of a relational
+  ([#584](https://github.com/PEtab-dev/libpetab-python/pull/584))
+* `petab.v1.distributions.Uniform` requires finite limits with `low < high`,
+  and `LogUniform` requires `0 < low < high < inf`; otherwise, they raise
+  `ValueError`. Consequently, in `petab.v1`, start point sampling for
+  parameters with infinite bounds, or with `lowerBound=0` and a log-scaled
+  `parameterScaleUniform` prior, fails when creating the `Prior` instead of
+  when sampling. In v1 and v2, start points can no longer be sampled for
+  estimated parameters with `lowerBound == upperBound` and no prior
+  ([#604](https://github.com/PEtab-dev/libpetab-python/pull/604))
+
+Models:
+* `petab.v2.models.pysb_model.pattern_from_string` raises `ValueError` for
+  unknown monomers, sites, states, or compartments, instead of returning an
+  incomplete pattern
+  ([#592](https://github.com/PEtab-dev/libpetab-python/pull/592))
+
+PEtab v2:
+* Creating tables via `from_df` or `from_tsv` (including the `Problem.*_df`
+  setters) raises `petab.v2.MissingColumnsError` if required columns are
+  missing, and `petab.v2.EmptyIdError` for rows with an empty condition ID in
+  the condition table or an empty experiment ID in the experiment table.
+  Previously, missing columns led to unspecific errors or were silently
+  accepted (e.g., `estimate`, `experimentId`), and rows with empty IDs were
+  silently dropped. Both errors derive from `petab.v2.TableError`;
+  `petablint` reports them without a traceback
+  ([#610](https://github.com/PEtab-dev/libpetab-python/pull/610),
+  [#629](https://github.com/PEtab-dev/libpetab-python/pull/629))
+* Reserved keywords (`true`, `false`, `inf`, `nan`, `time`, and PEtab math
+  function names; case-insensitive) are rejected as identifiers in the PEtab
+  tables, as required by the PEtab v2 specification. Model entities with such
+  IDs can still be aliased via the mapping table. The keywords are available
+  as `petab.v2.C.RESERVED_KEYWORDS`
+  ([#609](https://github.com/PEtab-dev/libpetab-python/pull/609))
+* `petab.v2.reparametrize_log` and `petab1to2(reparametrize=...)` replace `0`
+  overrides of log-transformed placeholders by `-inf` in the measurement
+  table, as allowed by PEtab 2.0 erratum E3, instead of adding a non-estimated
+  parameter `negative_infinity`
+  ([#633](https://github.com/PEtab-dev/libpetab-python/pull/633))
+* `ExperimentsToSbmlConverter` keeps changes that set per-experiment constants
+  in the condition table, instead of encoding them as initial assignments with
+  a branch per experiment, and creates experiment indicators only for
+  experiments with changes encoded in the model. This makes the conversion,
+  and the import of the converted model, feasible for problems with many
+  experiments. Consumers of the converted problem have to apply all changes of
+  the remaining periods, not only the indicators
+  ([#579](https://github.com/PEtab-dev/libpetab-python/pull/579))
+
+**Deprecations**
+
+* PySB and BNGL models are only supported with PEtab v2.
+  `petab.v1.models.pysb_model`, `petab.v1.models.bngl_model`, and loading
+  PySB or BNGL models via `petab.v1` are deprecated; use
+  `petab.v2.models.pysb_model` and `petab.v2.models.bngl_model` instead
+  ([#622](https://github.com/PEtab-dev/libpetab-python/pull/622))
+* `petab.v2.lint.CheckObservablesDoNotShadowModelEntities` is deprecated in
+  favor of `CheckGloballyUniqueIds`
+  ([#606](https://github.com/PEtab-dev/libpetab-python/pull/606))
+
+**Features**
+
+* PEtab v2 validation: new validation task `CheckUnusedPlaceholders` warns
+  about observable and noise placeholders that are not used in the respective
+  formulas
+  ([#599](https://github.com/PEtab-dev/libpetab-python/pull/599))
+
+**Fixes**
+
+General:
+* PEtab math: non-constant Booleans in numeric context, e.g., `1 + (x > 0)`,
+  failed with `TypeError`; they are now converted to `1.0` / `0.0`.
+  Non-constant numeric expressions in Boolean context (operands of `&&`,
+  `||`, `!`, `piecewise` conditions) were treated as always `true`; they are
+  now `true` if non-zero, e.g., `!(x + 1)` is parsed to `x + 1 == 0`
+  ([#583](https://github.com/PEtab-dev/libpetab-python/pull/583),
+  [#584](https://github.com/PEtab-dev/libpetab-python/pull/584))
+* Distributions: for truncated distributions, `cdf` returns 0 below and 1
+  above the truncation limits instead of values outside [0, 1], `ppf` returns
+  NaN for quantiles outside [0, 1], and `pdf` returns NaN instead of 0 for NaN
+  input. `pdf`, `cdf` and `ppf` consistently return NumPy scalars for scalar
+  input and accept lists. Truncation limits `(-inf, inf)` given as a list, as
+  created by `petab.v2.Parameter.prior_dist` for unbounded parameters, are no
+  longer treated as truncated
+  ([#603](https://github.com/PEtab-dev/libpetab-python/pull/603),
+  [#608](https://github.com/PEtab-dev/libpetab-python/pull/608))
+
+Models:
+* `PySBModel.is_state_variable`, and thus PEtab v2 validation, no longer
+  fails with `KeyError` for PySB species with binding sites; `(state, bond)`
+  tuples, `MultiState`, lists of bonds, and complex-level compartments are
+  supported
+  ([#592](https://github.com/PEtab-dev/libpetab-python/pull/592))
+
+PEtab v1:
+* In the parameter mapping, a parameter table entry for a model parameter
+  with a non-numeric initial assignment (e.g., `k_base + 1`) replaces that
+  initial assignment, as for numeric initial assignments and as in PEtab v2.
+  Previously, the initial assignment still
+  applied in the model, while condition and measurement table references to
+  the parameter used the parameter table value. `NaN` in the condition table
+  maps a parameter to its initial assignment, if it has one, instead of its
+  SBML `value` attribute; for non-numeric initial assignments, the parameter
+  remains unmapped and `get_model_for_condition` keeps the initial assignment.
+  A `ValueError` is raised if such a parameter has a value for only one of
+  the preequilibration and simulation conditions.
+  **This changes the mapping, and thus the results, for problems with
+  parameter table entries or condition table `NaN`s for parameters with
+  initial assignments**
+  ([#643](https://github.com/PEtab-dev/libpetab-python/pull/643),
+  [#656](https://github.com/PEtab-dev/libpetab-python/pull/656))
+* `create_parameter_df(..., include_optional=True)` no longer includes
+  parameters with a non-closed-form initial assignment (e.g., `k_base + 1`),
+  unless they are referenced as overrides in the measurement table or as
+  values in the condition table, since a parameter table entry would replace
+  the assignment. Targets of closed-form initial assignments (e.g., `2 * 3`)
+  get the value of the assignment as nominal value instead of the SBML
+  `value` attribute
+  ([#643](https://github.com/PEtab-dev/libpetab-python/pull/643))
+* `sbml.get_model_for_condition` no longer ignores parameter values of 0
+  (nominal values and condition table values). Previously, these parameters
+  kept their model values and any initial assignments or assignment rules
+  ([#648](https://github.com/PEtab-dev/libpetab-python/pull/648))
+* Validation: `lint_problem` reports an error for placeholder parameters that
+  are model entities, condition table columns, mapping table entries or
+  observable IDs, or that are used in another observable, the condition table
+  or the measurement table, and for noise placeholders used in the observable
+  formula (new `assert_placeholders_only_used_in_own_observable`).
+  As `petab1to2` validates its input, it now rejects such problems
+  ([#605](https://github.com/PEtab-dev/libpetab-python/pull/605))
+* Validation of the parameter table (`check_parameter_df`, and thus
+  `lint_problem`) reports the following errors, which `petab1to2` now also
+  rejects:
+  * Invalid `estimate` values and non-numeric `lowerBound`, `upperBound`, and
+    `nominalValue` values are reported as errors naming the affected
+    parameters, instead of crashing or passing silently. `estimate` must be
+    the number 0 or 1, or the string `"0"` or `"1"`; booleans and other
+    strings, such as `"1.0"`, are rejected. The `estimate` column is now
+    interpreted consistently throughout `petab.v1`; previously, the string
+    `"1"` was treated as not estimated by, e.g., `get_optimization_parameters`
+    ([#650](https://github.com/PEtab-dev/libpetab-python/pull/650))
+  * Missing bounds of estimated parameters are reported as such, instead of
+    as `lowerBound` greater than `upperBound`, and bound checks report all
+    affected parameters
+    ([#650](https://github.com/PEtab-dev/libpetab-python/pull/650))
+  * Non-estimated parameters with an empty `nominalValue` are reported as
+    errors
+    ([#640](https://github.com/PEtab-dev/libpetab-python/pull/640))
+
+PEtab v2:
+* Infinite parameter bounds are validated according to PEtab 2.0 erratum E1:
+  `lowerBound=inf` and `upperBound=-inf` are rejected; if any estimated
+  parameter has a prior, estimated parameters with infinite bounds require an
+  explicit prior, which is now checked by `petablint`. `Problem.get_priors`
+  and `Problem.get_startpoint_distributions` raise a `ValueError` naming
+  estimated parameters with infinite bounds and no prior
+  ([#601](https://github.com/PEtab-dev/libpetab-python/pull/601))
+* `Problem.sample_parameter_startpoints` no longer fails for maximum
+  likelihood problems or problems without estimated parameters, and no longer
+  accepts and ignores arbitrary keyword arguments
+  ([#601](https://github.com/PEtab-dev/libpetab-python/pull/601))
+* Empty model IDs in the measurement table are no longer rejected as `nan`
+  with pandas 3 or nullable string columns
+  ([#628](https://github.com/PEtab-dev/libpetab-python/pull/628))
+
+PEtab v2 validation:
+* New validation task `CheckPlaceholdersOnlyUsedInOwnObservable`:
+  placeholders must not be used in other observables, the condition table or
+  measurement overrides, and noise placeholders must not be used in the
+  observable formula
+  ([#606](https://github.com/PEtab-dev/libpetab-python/pull/606))
+* New validation task `CheckGloballyUniqueIds`: identifiers, including
+  observable and noise placeholders, must be unique within the problem and
+  must not be model entity IDs. It replaces
+  `CheckObservablesDoNotShadowModelEntities` in the default validation tasks
+  and the corresponding checks in `CheckMappingTable`
+  ([#606](https://github.com/PEtab-dev/libpetab-python/pull/606))
+* New validation task `CheckModelEntityEligibility`: reports model entities
+  that the PEtab v2 specification does not allow as condition targets (e.g.,
+  targets of assignment rules) or in the parameter table (e.g., targets of
+  event assignments). Currently implemented for SBML models
+  ([#623](https://github.com/PEtab-dev/libpetab-python/pull/623))
+* No longer reported as missing parameters: `time` in condition target
+  values and in observable or noise formulas of PySB or BNGL models, and
+  mapping table aliases of model entities in condition target values. A
+  parameter table entry `time` is now reported as extraneous
+  ([#588](https://github.com/PEtab-dev/libpetab-python/pull/588),
+  [#625](https://github.com/PEtab-dev/libpetab-python/pull/625))
+* `CheckInitialChangeSymbols` no longer fails with `UnboundLocalError` or
+  reports changes of another condition if an experiment starts with an
+  undefined condition
+  ([#626](https://github.com/PEtab-dev/libpetab-python/pull/626))
+
+`ExperimentsToSbmlConverter`:
+* `time` in condition target values is converted to the SBML time csymbol
+  instead of a constant parameter with value 0
+  ([#595](https://github.com/PEtab-dev/libpetab-python/pull/595))
+* No event assignments are created for species that are assignment rule
+  targets when a compartment is resized after the first period, which
+  resulted in invalid SBML
+  ([#651](https://github.com/PEtab-dev/libpetab-python/pull/651))
+* Condition IDs that select PEtab SciML array data are kept in the converted
+  experiments, so that experiments that differ only in their array inputs
+  remain distinguishable. Periods may combine such condition IDs with
+  condition-table conditions, and conditions that both select array data and
+  have changes are converted instead of being skipped
+  ([#658](https://github.com/PEtab-dev/libpetab-python/pull/658))
+
+`petab1to2`:
+* Different combinations of pre-equilibration and simulation conditions no
+  longer get the same experiment ID (e.g., pre-equilibration `a_` with
+  simulation `b`, and pre-equilibration `a` with simulation `_b`), and
+  experiment IDs no longer clash with condition, observable, or parameter IDs
+  ([#636](https://github.com/PEtab-dev/libpetab-python/pull/636))
+* Fixed a pandas deprecation warning, which would become an error with future
+  pandas versions, for an all-empty `observableTransformation` column, or an
+  all-empty `noiseDistribution` column next to an `observableTransformation`
+  column
+  ([#635](https://github.com/PEtab-dev/libpetab-python/pull/635))
+
+PEtab SciML extension:
+* Hybridization target values are written and validated as PEtab math
+  instead of sympy strings (e.g., `x^2` instead of `x**2.0`), so written
+  hybridization tables can be read again
+  ([#590](https://github.com/PEtab-dev/libpetab-python/pull/590))
+* `CheckArrayDataFiles` requires, for each array input, that the first period
+  of every experiment selects exactly one dataset (or that a global dataset
+  exists), instead of requiring a dataset for every condition ID of every
+  first period. Semicolon-delimited dataset names are split into condition
+  IDs, and the global dataset name `0` is no longer treated as a condition
+  ID. `CheckInitialChangeSymbols` no longer reports array-data condition IDs
+  as undefined conditions
+  ([#658](https://github.com/PEtab-dev/libpetab-python/pull/658))
+
+**Performance**
+
+* `petab.v2.reparametrize_log` and `petab1to2(..., reparametrize=...)` are
+  faster for problems with many parameters or large condition tables, and
+  for large SBML models with many PEtab IDs
+  ([#627](https://github.com/PEtab-dev/libpetab-python/pull/627),
+  [#655](https://github.com/PEtab-dev/libpetab-python/pull/655))
+* PEtab v2: loading large condition and measurement tables is faster.
+  Conditions are now kept in the order of their first occurrence in the
+  condition table, instead of being sorted by ID
+  ([#634](https://github.com/PEtab-dev/libpetab-python/pull/634))
+* PEtab v2 validation: `CheckValidConditionTargets` is faster for problems
+  with many conditions and experiments
+  ([#626](https://github.com/PEtab-dev/libpetab-python/pull/626))
+* `ExperimentsToSbmlConverter` no longer creates a period-start event and an
+  experiment indicator for a period without changes to encode, such as the
+  main period of an experiment with pre-equilibration without conditions
+  ([#645](https://github.com/PEtab-dev/libpetab-python/pull/645))
+
+**Other changes**
+
+* Follow SPEC 0 instead of NEP 29 for minimum supported dependency versions.
+  Require `numpy>=2.2`, and for the `vis` extra, `matplotlib>=3.10` and
+  `scipy>=1.15`
+  ([#578](https://github.com/PEtab-dev/libpetab-python/pull/578))
+* `petab1to2` writes the changes of each condition as contiguous rows, in the
+  order of the PEtab v1 condition table rows and columns
+  ([#637](https://github.com/PEtab-dev/libpetab-python/pull/637))
+
+**Full Changelog**: https://github.com/PEtab-dev/libpetab-python/compare/v0.10.0...v0.11.0
+
 ## 0.10 series
 
 ### 0.10.0
