@@ -118,6 +118,15 @@ class Problem:
                 model_id=model_id,
             )
 
+        if model is not None and model.type_id != MODEL_TYPE_SBML:
+            warn(
+                f"Using petab.v1.Problem with {model.type_id} models is "
+                "deprecated, non-SBML models are only supported with PEtab "
+                "v2. Use petab.v2.Problem instead.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+
         self.model: Model | None = model
         self.extensions_config = extensions_config or {}
         self.config = config
