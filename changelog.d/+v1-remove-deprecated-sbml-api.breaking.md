@@ -14,4 +14,4 @@ To avoid silently shifting positional arguments, all arguments of
 `Problem.__init__`, `Problem.to_files`, and `create_parameter_df`, and the
 arguments following the removed `sbml_model` argument of the parameter
 mapping functions are now keyword-only
-([#TODO](https://github.com/PEtab-dev/libpetab-python/pull/TODO))
+([#668](https://github.com/PEtab-dev/libpetab-python/pull/668))
