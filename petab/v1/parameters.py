@@ -1,7 +1,6 @@
 """Functions operating on the PEtab parameter table"""
 
 import numbers
-import warnings
 from collections import OrderedDict
 from collections.abc import Iterable, Sequence
 from collections.abc import Set as AbstractSet
@@ -10,7 +9,6 @@ from typing import (
     Literal,
 )
 
-import libsbml
 import numpy as np
 import pandas as pd
 
@@ -197,7 +195,7 @@ def get_optimization_parameter_scaling(
 
 
 def create_parameter_df(
-    sbml_model: libsbml.Model | None = None,
+    *,
     condition_df: pd.DataFrame | None = None,
     observable_df: pd.DataFrame | None = None,
     measurement_df: pd.DataFrame | None = None,
@@ -242,8 +240,7 @@ def create_parameter_df(
        This only applies to SBML models.
 
     Arguments:
-        sbml_model: SBML Model (deprecated, mutually exclusive with ``model``)
-        model: PEtab model (mutually exclusive with ``sbml_model``)
+        model: PEtab model
         condition_df: PEtab condition DataFrame
         observable_df: PEtab observable DataFrame
         measurement_df: PEtab measurement DataFrame
@@ -260,21 +257,6 @@ def create_parameter_df(
     Returns:
         The created parameter DataFrame
     """
-    if sbml_model:
-        warnings.warn(
-            "Passing a model via the `sbml_model` argument is "
-            "deprecated, use `model=petab.v1.models.sbml_model."
-            "SbmlModel(...)` instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        from .models.sbml_model import SbmlModel
-
-        if model:
-            raise ValueError(
-                "Arguments `model` and `sbml_model` are mutually exclusive."
-            )
-        model = SbmlModel(sbml_model=sbml_model)
     ia_values = _get_initial_assignment_values(model)
     if include_optional:
         parameter_ids = list(

@@ -16,7 +16,6 @@ __all__ = [
     "get_model_for_condition",
     "get_model_parameters",
     "get_sbml_model",
-    "globalize_parameters",
     "is_sbml_consistent",
     "load_sbml_from_file",
     "load_sbml_from_string",
@@ -84,55 +83,6 @@ def log_sbml_errors(
                 severity_to_log_level.get(severity, logging.ERROR),
                 f"libSBML {severity_str} ({category}): {message}",
             )
-
-
-def globalize_parameters(
-    sbml_model: libsbml.Model,
-    prepend_reaction_id: bool = False,
-) -> None:
-    """Turn all local parameters into global parameters with the same
-    properties
-
-    Local parameters are currently ignored by other PEtab functions. Use this
-    function to convert them to global parameters. There may exist local
-    parameters with identical IDs within different kinetic laws. This is not
-    checked here. If in doubt that local parameter IDs are unique, enable
-    ``prepend_reaction_id`` to create global parameters named
-    ``${reaction_id}_${local_parameter_id}``.
-
-    Arguments:
-        sbml_model:
-            The SBML model to operate on
-        prepend_reaction_id:
-            Prepend reaction id of local parameter when
-            creating global parameters
-    """
-    warn(
-        "This function will be removed in future releases.",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-
-    for reaction in sbml_model.getListOfReactions():
-        law = reaction.getKineticLaw()
-        # copy first so we can delete in the following loop
-        local_parameters = list(law.getListOfParameters())
-        for lp in local_parameters:
-            if prepend_reaction_id:
-                parameter_id = f"{reaction.getId()}_{lp.getId()}"
-            else:
-                parameter_id = lp.getId()
-
-            # Create global
-            p = sbml_model.createParameter()
-            p.setId(parameter_id)
-            p.setName(lp.getName())
-            p.setConstant(lp.getConstant())
-            p.setValue(lp.getValue())
-            p.setUnits(lp.getUnits())
-
-            # removeParameter, not removeLocalParameter!
-            law.removeParameter(lp.getId())
 
 
 def get_model_parameters(

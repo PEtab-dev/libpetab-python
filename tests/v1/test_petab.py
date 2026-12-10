@@ -1,7 +1,6 @@
 import copy
 import pickle
 import tempfile
-import warnings
 from io import StringIO
 from math import nan
 from pathlib import Path
@@ -96,19 +95,18 @@ def petab_problem():
             petab_problem.observable_df, observable_file_name
         )
 
-        with pytest.deprecated_call():
-            petab_problem = petab.Problem.from_files(
-                sbml_file=sbml_file_name,
-                measurement_file=measurement_file_name,
-                condition_file=condition_file_name,
-                parameter_file=parameter_file_name,
-                observable_files=observable_file_name,
-            )
-            assert petab_problem.n_measurements == 2
-            assert petab_problem.n_estimated == 1
-            assert petab_problem.n_priors == 0
+        petab_problem = petab.Problem(
+            model=SbmlModel.from_file(sbml_file_name),
+            measurement_df=petab.get_measurement_df(measurement_file_name),
+            condition_df=petab.get_condition_df(condition_file_name),
+            parameter_df=petab.get_parameter_df(parameter_file_name),
+            observable_df=petab.get_observable_df(observable_file_name),
+        )
+        assert petab_problem.n_measurements == 2
+        assert petab_problem.n_estimated == 1
+        assert petab_problem.n_priors == 0
 
-            yield petab_problem
+        yield petab_problem
 
 
 @pytest.fixture
@@ -120,13 +118,12 @@ def fujita_model_scaling():
     measurement_file = path / "Fujita_measurementData.tsv"
     parameter_file = path / "Fujita_parameters_scaling.tsv"
 
-    with pytest.deprecated_call():
-        return petab.Problem.from_files(
-            sbml_file=sbml_file,
-            condition_file=condition_file,
-            measurement_file=measurement_file,
-            parameter_file=parameter_file,
-        )
+    return petab.Problem(
+        model=SbmlModel.from_file(sbml_file),
+        condition_df=petab.get_condition_df(condition_file),
+        measurement_df=petab.get_measurement_df(measurement_file),
+        parameter_df=petab.get_parameter_df(parameter_file),
+    )
 
 
 def test_split_parameter_replacement_list():
@@ -307,19 +304,6 @@ def test_create_parameter_df(
 
     # first model parameters, then row by row noise and sigma overrides
     expected = ["p3", "p4", "p1", "p2", "p5"]
-
-    # Test old API with passing libsbml.Model directly
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        parameter_df = petab.create_parameter_df(
-            sbml_model=model.sbml_model,
-            condition_df=condition_df_2_conditions,
-            observable_df=observable_df,
-            measurement_df=measurement_df,
-        )
-        assert len(w) == 1
-        assert issubclass(w[-1].category, DeprecationWarning)
-        assert parameter_df.index.values.tolist() == expected
 
     parameter_df = petab.create_parameter_df(
         model=model,
@@ -878,6 +862,56 @@ def test_to_files(petab_problem):  # pylint: disable=W0621
             .all()
             .all()
         )
+
+
+def test_composite_problem_from_yaml(petab_problem, tmp_path):
+    """Test loading a CompositeProblem from a YAML file."""
+    petab_problem.to_files(
+        model_file=tmp_path / "model.xml",
+        condition_file=tmp_path / "conditions.tsv",
+        measurement_file=tmp_path / "measurements.tsv",
+        parameter_file=tmp_path / "parameters.tsv",
+        observable_file=tmp_path / "observables.tsv",
+    )
+    yaml_config = {
+        FORMAT_VERSION: 1,
+        PARAMETER_FILE: "parameters.tsv",
+        PROBLEMS: [
+            {
+                SBML_FILES: ["model.xml"],
+                CONDITION_FILES: ["conditions.tsv"],
+                MEASUREMENT_FILES: ["measurements.tsv"],
+                OBSERVABLE_FILES: ["observables.tsv"],
+                VISUALIZATION_FILES: [],
+            }
+        ],
+    }
+    yaml_file = tmp_path / "problem.yaml"
+    petab.write_yaml(yaml_config, yaml_file)
+
+    composite_problem = petab.CompositeProblem.from_yaml(str(yaml_file))
+
+    assert len(composite_problem.problems) == 1
+    problem = composite_problem.problems[0]
+    assert isinstance(problem.model, SbmlModel)
+    assert list(problem.model.get_parameter_ids()) == list(
+        petab_problem.model.get_parameter_ids()
+    )
+    assert list(problem.model.get_parameter_ids())
+    assert problem.parameter_df is None
+    assert problem.visualization_df is None
+    pd.testing.assert_frame_equal(
+        problem.measurement_df, petab_problem.measurement_df
+    )
+    pd.testing.assert_frame_equal(
+        problem.condition_df, petab_problem.condition_df
+    )
+    pd.testing.assert_frame_equal(
+        problem.observable_df, petab_problem.observable_df
+    )
+    pd.testing.assert_frame_equal(
+        composite_problem.parameter_df, petab_problem.parameter_df
+    )
 
 
 def test_load_remote():

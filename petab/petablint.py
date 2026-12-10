@@ -260,7 +260,7 @@ def main():
         logger.debug(f"\tVisualization table: {args.visualization_file_name}")
 
     try:
-        problem = petab.Problem.from_files(
+        problem = petab.Problem._from_files(
             sbml_file=args.sbml_file_name,
             condition_file=args.condition_file_name,
             measurement_file=args.measurement_file_name,

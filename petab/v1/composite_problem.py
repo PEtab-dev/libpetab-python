@@ -61,7 +61,7 @@ class CompositeProblem:
             yaml.assert_single_condition_and_sbml_file(problem_config)
 
             # don't set parameter file if we have multiple models
-            cur_problem = problem.Problem.from_files(
+            cur_problem = problem.Problem._from_files(
                 sbml_file=os.path.join(
                     path_prefix, problem_config[SBML_FILES][0]
                 ),
