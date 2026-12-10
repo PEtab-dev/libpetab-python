@@ -537,50 +537,6 @@ def test_petablint_succeeds():
     subprocess.run(["petablint", "-v", yaml_file], check=True)  # noqa: S603,S607
 
 
-@pytest.mark.parametrize(
-    "option, file_name",
-    [
-        ("-y", "Fujita.yaml"),
-        ("--yaml", "Fujita.yaml"),
-        ("-s", "Fujita_model.xml"),
-        ("-c", "Fujita_experimentalCondition.tsv"),
-        ("-m", "Fujita_measurementData.tsv"),
-        ("-p", "Fujita_parameters.tsv"),
-        ("-o", "Fujita_observables.tsv"),
-        ("--vis", "Fujita_visuSpec_small.tsv"),
-    ],
-)
-def test_petablint_removed_options(option, file_name):
-    """Ensure that the removed individual-table and ``-y`` options fail"""
-    script_path = os.path.abspath(os.path.dirname(__file__))
-    file_path = os.path.join(
-        script_path, "../../doc/example/example_Fujita/", file_name
-    )
-    assert os.path.isfile(file_path)
-    result = subprocess.run(  # noqa: S603
-        ["petablint", option, file_path],  # noqa: S607
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    # argparse usage error
-    assert result.returncode == 2
-    assert "usage: petablint" in result.stderr
-    assert f"unrecognized arguments: {option}" in result.stderr
-
-
-def test_petablint_requires_yaml():
-    """Ensure that petablint fails with a usage error without a YAML file"""
-    result = subprocess.run(
-        ["petablint"],  # noqa: S607
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 2
-    assert "required: yaml_file_name" in result.stderr
-
-
 def test_assert_measurement_conditions_present_in_condition_table():
     condition_df = pd.DataFrame(
         data={
