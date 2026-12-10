@@ -214,6 +214,7 @@ def test_duplicate_columns(table_cls, tmp_path):
     """Duplicate columns are reported, from DataFrames and from files."""
     row = _VALID_TABLE_ROWS[table_cls]
     df = pd.DataFrame([row])
+    table = table_cls.__name__.removesuffix("Table").lower()
 
     for column in [*row, "extra"]:
         dup_df = df.assign(extra="x")
@@ -222,7 +223,7 @@ def test_duplicate_columns(table_cls, tmp_path):
 
         with pytest.raises(
             DuplicateColumnsError,
-            match=f"^{table_cls.__name__} has duplicate column.*: "
+            match=f"^{table.capitalize()} table has duplicate column.*: "
             f"{column}\\.$",
         ) as exc_info:
             table_cls.from_df(dup_df)
@@ -236,7 +237,7 @@ def test_duplicate_columns(table_cls, tmp_path):
             match=f": {column}\\. File: .*table\\.tsv$",
         ) as exc_info:
             table_cls.from_tsv("table.tsv", base_path=tmp_path)
-        assert exc_info.value.table == table_cls.__name__
+        assert exc_info.value.table == table
         assert exc_info.value.duplicate_columns == [column]
         assert Path(exc_info.value.file) == tmp_path / "table.tsv"
 
@@ -1642,7 +1643,7 @@ def test_petablint_v2(tmpdir):
     output = result.stdout + result.stderr
     assert result.returncode == 1
     assert (
-        f"ConditionTable has duplicate column(s): {CONDITION_ID}. File:"
+        f"Condition table has duplicate column(s): {CONDITION_ID}. File:"
         in output
     )
     assert "Traceback" not in output

@@ -1,10 +1,14 @@
 """Private, version-independent utility functions for PEtab."""
 
 from collections.abc import Iterable
+from io import BytesIO, StringIO
 from pathlib import Path
 
 import pandas as pd
+from pandas.io.common import get_handle, is_file_like
 from pydantic import AnyUrl, TypeAdapter
+
+from ._exceptions import DuplicateColumnsError
 
 PathOrUrlAdapter = TypeAdapter(AnyUrl | Path)
 
@@ -30,17 +34,44 @@ def _duplicates(names: Iterable) -> list:
     return names[names.duplicated()].unique().tolist()
 
 
-def _tsv_header_duplicates(file: str | Path) -> list[str]:
-    """The duplicate column names in the header of a TSV file.
+def _read_tsv(file, table: str, **kwargs) -> pd.DataFrame:
+    """Read a PEtab table from a TSV file, rejecting duplicate columns.
 
     :func:`pandas.read_csv` renames duplicate columns (e.g., ``x``, ``x.1``),
-    so they can't be detected in the resulting DataFrame. Empty column names
-    are ignored; pandas renames them to ``Unnamed: <i>``.
+    so they can't be detected in the resulting DataFrame. Therefore, the
+    header is parsed separately. The input is read only once, so URLs are
+    fetched only once and buffers are supported. Empty column names are
+    ignored; pandas renames them to ``Unnamed: <i>``.
+
+    :param file: A file path, URL, or buffer, as accepted by
+        :func:`pandas.read_csv`.
+    :param table: The table name for the error message, e.g., ``"parameter"``.
+    :param kwargs: Passed to :func:`pandas.read_csv`.
+    :raises DuplicateColumnsError: If the header has duplicate column names.
     """
+    with get_handle(
+        file, mode="rb", compression="infer", is_text=False
+    ) as handles:
+        content = handles.handle.read()
+    # text buffers (e.g., StringIO) yield str
+    to_buffer = StringIO if isinstance(content, str) else BytesIO
     header = pd.read_csv(
-        file, sep="\t", header=None, nrows=1, dtype=str, keep_default_na=False
+        to_buffer(content),
+        sep="\t",
+        header=None,
+        nrows=1,
+        dtype=str,
+        keep_default_na=False,
     )
-    return _duplicates(name for name in header.iloc[0] if name != "")
+    if duplicates := _duplicates(
+        name for name in header.iloc[0] if name != ""
+    ):
+        raise DuplicateColumnsError(
+            table,
+            duplicates,
+            file=None if is_file_like(file) else str(file),
+        )
+    return pd.read_csv(to_buffer(content), sep="\t", **kwargs)
 
 
 def _generate_path(
