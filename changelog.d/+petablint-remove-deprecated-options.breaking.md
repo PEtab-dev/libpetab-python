@@ -3,4 +3,4 @@
 `-c`/`--conditions`, `-p`/`--parameters`, `--vis`/`--visualizations`) and the
 deprecated `-y`/`--yaml` option. Pass the PEtab YAML file as positional
 argument instead (`petablint problem.yaml`)
-([#TODO](https://github.com/PEtab-dev/libpetab-python/pull/TODO))
+([#665](https://github.com/PEtab-dev/libpetab-python/pull/665))
