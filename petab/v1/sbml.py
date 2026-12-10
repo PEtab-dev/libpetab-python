@@ -292,6 +292,8 @@ def get_model_for_condition(
         """Parameter value from mapping or nominal value"""
         mapped_value = parameter_map.get(parameter_id)
         if mapped_value is None:
+            if petab_problem.parameter_df is None:
+                return None
             # Handle parametric initial concentrations
             with contextlib.suppress(KeyError):
                 return petab_problem.parameter_df.loc[

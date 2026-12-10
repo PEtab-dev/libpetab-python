@@ -127,6 +127,10 @@ def get_optimization_to_simulation_parameter_mapping(
         condition.
         If no preequilibration condition is defined, the respective dicts will
         be empty. ``NaN`` is used where no mapping exists.
+        A model parameter with a non-numeric initial assignment is absent
+        unless the parameter table lists it or the condition table assigns
+        it a value other than ``NaN``. An absent parameter keeps its initial
+        assignment.
     """
     if sbml_model:
         warnings.warn(
@@ -314,6 +318,35 @@ def _map_condition(packed_args):
         allow_timepoint_specific_numeric_noise_parameters=allow_timepoint_specific_numeric_noise_parameters,
     )
 
+    # A NaN in the condition table leaves parameters with non-numeric
+    #  initial assignments unmapped. If such a parameter is mapped for only
+    #  one of preequilibration and simulation, merging the mappings would
+    #  silently use that value for both.
+    if par_map_preeq:
+        for par_id in condition_df.columns:
+            par_id = resolve_mapping(mapping_df, par_id)
+            in_preeq = par_id in par_map_preeq
+            if in_preeq == (par_id in par_map_sim):
+                continue
+            value = (par_map_preeq if in_preeq else par_map_sim)[par_id]
+            if core.is_empty(value):
+                continue
+            mapped, unmapped = (
+                ("preequilibration", "simulation")
+                if in_preeq
+                else ("simulation", "preequilibration")
+            )
+            raise ValueError(
+                f"Parameter `{par_id}` is mapped to `{value}` for {mapped}, "
+                f"but to its non-numeric model value for {unmapped} "
+                "(preequilibration condition "
+                f"`{condition[PREEQUILIBRATION_CONDITION_ID]}`, simulation "
+                f"condition `{condition[SIMULATION_CONDITION_ID]}`). "
+                "Different values for preequilibration and simulation are "
+                "not supported for parameters with non-numeric model values "
+                "(e.g., initial assignments)."
+            )
+
     return par_map_preeq, par_map_sim, scale_map_preeq, scale_map_sim
 
 
@@ -364,7 +397,9 @@ def get_parameter_mapping_for_condition(
             :func:`get_optimization_to_simulation_parameter_mapping`).
             If provided, it must include all model parameters that are
             listed in the parameter table; otherwise, a :class:`ValueError`
-            is raised.
+            is raised. Values must take numeric initial assignments into
+            account, since they are used for ``NaN`` entries in the
+            condition table.
         warn_unmapped:
             If ``True``, log warning regarding unmapped parameters
         scaled_parameters:
@@ -386,6 +421,10 @@ def get_parameter_mapping_for_condition(
         of non-estimated parameters.
         Second dictionary mapping model parameter IDs to their scale.
         ``NaN`` is used where no mapping exists.
+        A model parameter with a non-numeric initial assignment is absent
+        unless the parameter table lists it or the condition table assigns
+        it a value other than ``NaN``. An absent parameter keeps its initial
+        assignment.
     """
     if sbml_model:
         warnings.warn(
@@ -587,25 +626,28 @@ def _apply_condition_parameters(
         if model.is_state_variable(overridee_id):
             continue
 
-        par_mapping[overridee_id] = core.to_float_if_float(
+        value = core.to_float_if_float(
             condition_df.loc[condition_id, overridee_id]
         )
 
-        if isinstance(par_mapping[overridee_id], numbers.Number) and np.isnan(
-            par_mapping[overridee_id]
-        ):
+        if isinstance(value, numbers.Number) and np.isnan(value):
             # NaN in the condition table for an entity without time derivative
-            #  indicates that the model value should be used
-            try:
-                par_mapping[overridee_id] = model.get_parameter_value(
-                    overridee_id
-                )
-            except ValueError as e:
-                raise NotImplementedError(
-                    "Not sure how to handle NaN in condition table for "
-                    f"{overridee_id}."
-                ) from e
+            #  indicates that the model value should be used. `par_mapping`
+            #  was initialized with the model values, taking numeric initial
+            #  assignments into account. Parameters with non-numeric initial
+            #  assignments are not included and remain unmapped, so that the
+            #  initial assignment applies.
+            if (
+                overridee_id in par_mapping
+                or overridee_id in model.get_parameter_ids()
+            ):
+                continue
+            raise NotImplementedError(
+                "Not sure how to handle NaN in condition table for "
+                f"{overridee_id}."
+            )
 
+        par_mapping[overridee_id] = value
         scale_mapping[overridee_id] = LIN
 
 
