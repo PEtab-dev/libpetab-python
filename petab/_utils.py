@@ -1,5 +1,6 @@
 """Private, version-independent utility functions for PEtab."""
 
+from collections.abc import Iterable
 from pathlib import Path
 
 import pandas as pd
@@ -15,6 +16,25 @@ READ_CSV_FLOAT_KWARGS = (
     if tuple(map(int, pd.__version__.split(".")[:2])) < (3, 1)
     else {}
 )
+
+
+def _duplicates(names: Iterable) -> list:
+    """The values that occur more than once in ``names``, in order."""
+    names = pd.Index(list(names))
+    return names[names.duplicated()].unique().tolist()
+
+
+def _tsv_header_duplicates(file: str | Path) -> list[str]:
+    """The duplicate column names in the header of a TSV file.
+
+    :func:`pandas.read_csv` renames duplicate columns (e.g., ``x``, ``x.1``),
+    so they can't be detected in the resulting DataFrame. Empty column names
+    are ignored; pandas renames them to ``Unnamed: <i>``.
+    """
+    header = pd.read_csv(
+        file, sep="\t", header=None, nrows=1, dtype=str, keep_default_na=False
+    )
+    return _duplicates(name for name in header.iloc[0] if name != "")
 
 
 def _generate_path(

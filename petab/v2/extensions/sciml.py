@@ -87,6 +87,8 @@ class HybridizationTable:
         :param kwargs: Passed to the constructor
             (e.g., ``rel_path``, ``base_path``).
         :return: The table.
+        :raises DuplicateColumnsError: If any column name occurs more than
+            once, including names of index levels.
         :raises MissingColumnsError: If any required column is missing.
         """
         from ..core import _prepare_table_df
@@ -108,8 +110,15 @@ class HybridizationTable:
         file_path: str | Path,
         base_path: str | Path | None = None,
     ) -> HybridizationTable:
-        """Create a HybridizationTable from a TSV file."""
-        df = pd.read_csv(_generate_path(file_path, base_path), sep="\t")
+        """Create a HybridizationTable from a TSV file.
+
+        :raises DuplicateColumnsError: If any column name occurs more than
+            once.
+        :raises MissingColumnsError: If any required column is missing.
+        """
+        from ..core import _read_table_tsv
+
+        df = _read_table_tsv(file_path, cls.__name__, base_path)
         return cls.from_df(df, rel_path=file_path, base_path=base_path)
 
     def to_df(self) -> pd.DataFrame:

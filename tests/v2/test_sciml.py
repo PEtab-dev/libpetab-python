@@ -343,6 +343,21 @@ def test_hybridization_table_missing_required_columns():
             HybridizationTable.from_df(df.drop(columns=column))
 
 
+def test_hybridization_table_duplicate_columns(tmp_path):
+    """Duplicate columns are reported."""
+    df = pd.DataFrame(
+        [["a", "x", "y"]], columns=[C.TARGET_ID, C.TARGET_VALUE, C.TARGET_ID]
+    )
+    with pytest.raises(DuplicateColumnsError, match=f": {C.TARGET_ID}\\.$"):
+        HybridizationTable.from_df(df)
+
+    df.to_csv(tmp_path / "table.tsv", sep="\t", index=False)
+    with pytest.raises(
+        DuplicateColumnsError, match=f": {C.TARGET_ID}\\. File: "
+    ):
+        HybridizationTable.from_tsv("table.tsv", base_path=tmp_path)
+
+
 def test_hybridization_pre_initialization_not_evaluable():
     problem = _get_test_problem()
     # net1_input1 is assigned the species `A`, which is not available before
