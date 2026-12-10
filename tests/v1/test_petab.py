@@ -933,6 +933,43 @@ def test_problem_from_yaml_v1_empty_problems(yaml_config):
         petab.Problem.from_yaml(yaml_config)
 
 
+def test_problem_from_yaml_v2_raises():
+    """Test that PEtab 2.x YAML files are rejected."""
+    yaml_config = {
+        "format_version": "2.0.0",
+        "parameter_files": [],
+        "model_files": {},
+        "observable_files": [],
+        "measurement_files": [],
+    }
+    with pytest.raises(ValueError, match="petab.v2.Problem.from_yaml"):
+        petab.Problem.from_yaml(yaml_config)
+
+
+@pytest.mark.parametrize("key", ["extensions", "mapping_files"])
+def test_problem_from_yaml_v1_unsupported_keys(key):
+    """Test that PEtab 1.x YAML files with PEtab 2.x keys are rejected
+    instead of silently ignoring those keys."""
+    yaml_config = {
+        "format_version": 1,
+        "parameter_file": None,
+        "problems": [
+            {
+                "condition_files": [],
+                "measurement_files": [],
+                "observable_files": [],
+                "sbml_files": [],
+            }
+        ],
+    }
+    if key == "extensions":
+        yaml_config["extensions"] = {"some_extension": {}}
+    else:
+        yaml_config["problems"][0]["mapping_files"] = ["mapping.tsv"]
+    with pytest.raises(ValueError, match=f"does not support {key}"):
+        petab.Problem.from_yaml(yaml_config)
+
+
 def test_problem_from_yaml_v1_multiple_files():
     """Test loading PEtab version 1 yaml with multiple condition / measurement
     / observable files

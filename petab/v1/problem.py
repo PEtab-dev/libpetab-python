@@ -291,6 +291,16 @@ class Problem:
                 f"files, but the given files are of version {major_version}. "
                 "Use petab.v2.Problem.from_yaml() instead."
             )
+        # not part of PEtab 1.x, but previously supported
+        unsupported = {"extensions"} & yaml_config.keys()
+        for problem in yaml_config.get("problems") or []:
+            unsupported |= {"mapping_files"} & problem.keys()
+        if unsupported:
+            raise ValueError(
+                "PEtab 1.x does not support "
+                f"{', '.join(sorted(unsupported))}. "
+                "Use PEtab 2.x and petab.v2.Problem.from_yaml() instead."
+            )
         config = ProblemConfig(
             **yaml_config, base_path=base_path, filepath=filepath
         )
