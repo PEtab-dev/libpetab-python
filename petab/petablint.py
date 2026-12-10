@@ -228,6 +228,10 @@ def main():
                     problem = petab.Problem.from_yaml(
                         yaml_config, base_path=base_path
                     )
+                except petab.TableError as e:
+                    # names the table; no need to re-read the files
+                    logger.error(str(e))
+                    sys.exit(1)
                 except (OSError, ValueError, NotImplementedError) as e:
                     logger.debug("Traceback:", exc_info=True)
                     logger.error(f"Failed to load PEtab problem: {e}")
@@ -315,7 +319,7 @@ def main():
             observable_files=args.observable_file_name,
             visualization_files=args.visualization_file_name,
         )
-    except FileNotFoundError as e:
+    except (FileNotFoundError, petab.TableError) as e:
         logger.error(e)
         sys.exit(1)
 
