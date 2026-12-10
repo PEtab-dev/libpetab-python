@@ -92,3 +92,18 @@ def test_read_tsv_reads_url_once(tmp_path, monkeypatch):
     df = _read_tsv(file.as_uri(), "parameter")
     assert list(df.columns) == ["a", "b"]
     assert len(urls) == 1
+
+
+def test_duplicate_columns_error_pickle():
+    """DuplicateColumnsError survives pickling, e.g., for multiprocessing."""
+    import pickle
+
+    err = DuplicateColumnsError("parameter", ["a"], file="table.tsv")
+    restored = pickle.loads(pickle.dumps(err))  # noqa: S301
+    assert type(restored) is DuplicateColumnsError
+    assert str(restored) == str(err)
+    assert (restored.table, restored.duplicate_columns, restored.file) == (
+        "parameter",
+        ["a"],
+        "table.tsv",
+    )

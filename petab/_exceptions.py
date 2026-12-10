@@ -43,3 +43,7 @@ class DuplicateColumnsError(TableError):
         super().__init__(
             _duplicate_columns_message(table, duplicate_columns, file)
         )
+
+    def __reduce__(self):
+        # support pickling (e.g., for multiprocessing)
+        return type(self), (self.table, self.duplicate_columns, self.file)

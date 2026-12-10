@@ -46,7 +46,10 @@ def _read_tsv(file, table: str, **kwargs) -> pd.DataFrame:
     :param file: A file path, URL, or buffer, as accepted by
         :func:`pandas.read_csv`.
     :param table: The table name for the error message, e.g., ``"parameter"``.
-    :param kwargs: Passed to :func:`pandas.read_csv`.
+    :param kwargs: Passed to :func:`pandas.read_csv` for parsing the table,
+        but not the header. Options that affect reading the input or locating
+        the header (e.g., ``encoding``, ``compression``, ``skiprows``) are not
+        supported.
     :raises DuplicateColumnsError: If the header has duplicate column names.
     """
     with get_handle(
