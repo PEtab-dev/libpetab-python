@@ -196,14 +196,15 @@ def test_priors_to_measurements(problem_id):
         Prior.from_par_dict(
             petab_problem_priors.parameter_df.loc[par_id],
             type_="objective",
-            _bounds_truncate=False,
         )
         for par_id in parameter_ids
     ]
+    # `priors_to_measurements` does not account for truncation by the bounds,
+    #  so compare to the untruncated prior densities
     prior_contrib = 0
     for parameter_id, prior in zip(parameter_ids, priors, strict=True):
-        prior_contrib -= prior.neglogprior(
-            x_scaled_dict[parameter_id], x_scaled=True
+        prior_contrib += np.log(
+            prior.distribution._pdf_untruncated(x_unscaled_dict[parameter_id])
         )
 
     assert np.isclose(

@@ -58,14 +58,6 @@ class Prior:
         on the `parameter_scale` scale).
     :param bounds: The untransformed bounds of the sample (lower, upper).
     :param transformation: The transformation of the distribution.
-    :param _bounds_truncate: **deprecated**
-        Whether the generated prior will be truncated at the bounds.
-        If ``True``, the probability density will be rescaled
-        accordingly and the sample is generated from the truncated
-        distribution.
-        If ``False``, the probability density will not be rescaled
-        accordingly, but the sample will be generated from the truncated
-        distribution.
     """
 
     def __init__(
@@ -74,7 +66,6 @@ class Prior:
         parameters: tuple,
         bounds: tuple | None = None,
         transformation: str = C.LIN,
-        _bounds_truncate: bool = True,
     ):
         if transformation not in C.PARAMETER_SCALES:
             raise ValueError(
@@ -96,7 +87,6 @@ class Prior:
         self._parameters = parameters
         self._bounds = bounds
         self._transformation = transformation
-        self._bounds_truncate = _bounds_truncate
 
         truncation = bounds
         if truncation is not None:
@@ -224,8 +214,7 @@ class Prior:
     ) -> np.ndarray | float:
         """Probability density function at x.
 
-        This accounts for truncation, independent of the `bounds_truncate`
-        parameter.
+        This accounts for truncation by the bounds.
 
         :param x: The value at which to evaluate the PDF.
             ``x`` is assumed to be on the parameter scale.
@@ -252,28 +241,19 @@ class Prior:
             parameters.
         :return: The negative log-prior at ``x``.
         """
-        if self._bounds_truncate:
-            # the truncation is handled by the distribution
-            # the prior is always evaluated on the non-scaled parameters
-            return -np.log(self.pdf(x, x_scaled=x_scaled, rescale=False))
-
-        # we want to evaluate the prior on the untruncated distribution
-        if x_scaled:
-            x = unscale(x, self.transformation)
-        return -np.log(self.distribution._pdf_untruncated(x))
+        # the truncation is handled by the distribution
+        # the prior is always evaluated on the non-scaled parameters
+        return -np.log(self.pdf(x, x_scaled=x_scaled, rescale=False))
 
     @staticmethod
     def from_par_dict(
         d,
         type_=Literal["initialization", "objective"],
-        _bounds_truncate: bool = True,
     ) -> Prior:
         """Create a distribution from a row of the parameter table.
 
         :param d: A dictionary representing a row of the parameter table.
         :param type_: The type of the distribution.
-        :param _bounds_truncate: Whether the generated prior will be truncated
-            at the bounds. **deprecated**.
         :return: A distribution object.
         """
         dist_type = C.PARAMETER_SCALE_UNIFORM
@@ -301,7 +281,6 @@ class Prior:
             parameters=params,
             bounds=(d[C.LOWER_BOUND], d[C.UPPER_BOUND]),
             transformation=pscale,
-            _bounds_truncate=_bounds_truncate,
         )
 
 
