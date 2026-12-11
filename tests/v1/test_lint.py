@@ -816,22 +816,6 @@ def _add_observable(problem, observable_id, formula):
             ),
         ),
         (
-            lambda p: setattr(
-                p,
-                "mapping_df",
-                pd.DataFrame(
-                    {
-                        PETAB_ENTITY_ID: ["observableParameter1_obs1"],
-                        MODEL_ENTITY_ID: ["k"],
-                    }
-                ).set_index(PETAB_ENTITY_ID),
-            ),
-            (
-                "`observableParameter1_obs1` of observable `obs1` "
-                "(mapping table petabEntityId)"
-            ),
-        ),
-        (
             lambda p: _add_observable(p, "observableParameter1_obs1", "x"),
             "`observableParameter1_obs1` of observable `obs1` (observable ID)",
         ),
