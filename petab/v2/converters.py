@@ -675,8 +675,8 @@ class ExperimentsToSbmlConverter:
 
         # the target value may depend on parameters that are only
         #  introduced in the PEtab parameter table - those need
-        #  to be added to the model
-        for sym in free_symbols_in_assignments:
+        #  to be added to the model (sorted for deterministic output)
+        for sym in sorted(free_symbols_in_assignments, key=lambda s: s.name):
             if (
                 not isinstance(sym, CSymbol)
                 and model.getElementBySId(sym.name) is None
@@ -927,8 +927,8 @@ class ExperimentsToSbmlConverter:
 
         # the target value may depend on parameters that are only
         #  introduced in the PEtab parameter table - those need
-        #  to be added to the model
-        for sym in target_value.free_symbols:
+        #  to be added to the model (sorted for deterministic output)
+        for sym in sorted(target_value.free_symbols, key=lambda s: s.name):
             if (
                 not isinstance(sym, CSymbol)
                 and sbml_model.getElementBySId(sym.name) is None
