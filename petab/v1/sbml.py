@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "get_model_for_condition",
     "get_model_parameters",
+    "get_replaced_initial_assignment_targets",
     "get_sbml_model",
     "globalize_parameters",
     "is_sbml_consistent",
@@ -377,3 +378,33 @@ def get_model_for_condition(
         sbml_compartment.setSize(new_value)
 
     return sbml_doc, sbml_model
+
+
+def get_replaced_initial_assignment_targets(
+    petab_problem: "petab.Problem",
+) -> set[str]:
+    """Get the model parameters whose initial assignments PEtab replaces.
+
+    The parameter table entry of a model parameter replaces its initial
+    assignment. Simulators can remove the initial assignments of the
+    returned parameters, and set these parameters to their parameter table
+    values instead.
+
+    The condition table is not considered: a condition table value
+    replaces the parameter's value only in its condition, while an empty
+    entry means that the model value, and thus the initial assignment, is
+    used.
+
+    :param petab_problem: The PEtab problem.
+    :return: The IDs of the parameters whose initial assignments are
+        replaced. Empty for non-SBML models.
+    """
+    model = petab_problem.model
+    parameter_df = petab_problem.parameter_df
+    if parameter_df is None:
+        return set()
+    ia_targets = set(petab.parameters._get_initial_assignment_values(model))
+    if not ia_targets:
+        return set()
+    valid_ids = set(model.get_valid_parameters_for_parameter_table())
+    return set(parameter_df.index) & ia_targets & valid_ids

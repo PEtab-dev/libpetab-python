@@ -5,6 +5,7 @@ import libsbml
 import pandas as pd
 import pytest
 
+from petab.v1.C import LIN
 from petab.v1.models.sbml_model import SbmlModel, sympify_sbml
 
 sys.path.append(os.getcwd())
@@ -218,3 +219,54 @@ def test_sympify_sbml_modulo():
     initial_assignment.setMath(libsbml.parseL3Formula("-5 % 3"))
 
     assert sympify_sbml(initial_assignment).doit() == -2
+
+
+def test_get_replaced_initial_assignment_targets():
+    """Parameter table entries replace initial assignments of model
+    parameters."""
+    model = SbmlModel.from_antimony(
+        """
+        k_base = 1.5
+        # listed in the parameter table
+        k_table = k_base + 1
+        k_table_num = 2 * 3
+        k_table_plain = 1
+        k_rate = k_base + 1
+        k_rate' = 1
+        # not listed in the parameter table
+        k_unlisted = k_base + 1
+        k_cond = k_base + 1
+        x = k_base
+        x' = -k_base * x
+        """
+    )
+    problem = petab.Problem(model=model)
+    for par_id in (
+        "k_base",
+        "k_table",
+        "k_table_num",
+        "k_table_plain",
+        "k_rate",
+    ):
+        problem.add_parameter(par_id, nominal_value=1, scale=LIN)
+    problem.add_condition("c1", k_cond=1)
+    problem.add_observable("obs", "x", noise_formula="1")
+    problem.add_measurement("obs", "c1", 1.0, 1.0)
+
+    get_targets = petab.sbml.get_replaced_initial_assignment_targets
+    expected = {"k_table", "k_table_num"}
+    assert get_targets(problem) == expected
+
+    # consistent with the parameter mapping
+    ((_, par_map, _, _),) = (
+        problem.get_optimization_to_simulation_parameter_mapping()
+    )
+    for par_id in ("k_table", "k_rate", "k_unlisted"):
+        assert (par_id in par_map) == (par_id in expected), par_id
+
+    # no parameter table
+    assert get_targets(petab.Problem(model=model)) == set()
+
+    # no model
+    problem.model = None
+    assert get_targets(problem) == set()
