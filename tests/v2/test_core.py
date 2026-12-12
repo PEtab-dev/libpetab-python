@@ -207,6 +207,61 @@ def test_from_df_missing_required_columns(table_cls):
         assert Path(exc_info.value.file) == Path(tmp_dir, "table.tsv")
 
 
+@pytest.mark.parametrize(
+    "table_cls", _VALID_TABLE_ROWS, ids=lambda cls: cls.__name__
+)
+def test_duplicate_columns(table_cls, tmp_path):
+    """Duplicate columns are reported, from DataFrames and from files."""
+    row = _VALID_TABLE_ROWS[table_cls]
+    df = pd.DataFrame([row])
+
+    for column in [*row, "extra"]:
+        dup_df = df.assign(extra="x")
+        dup_df = pd.concat([dup_df, dup_df[[column]]], axis=1)
+        assert list(dup_df.columns).count(column) == 2
+
+        with pytest.raises(
+            DuplicateColumnsError,
+            match=f"^{table_cls.__name__} has duplicate column.*: "
+            f"{column}\\.$",
+        ) as exc_info:
+            table_cls.from_df(dup_df)
+        assert exc_info.value.duplicate_columns == [column]
+        assert exc_info.value.file is None
+
+        # pandas.read_csv would rename the duplicate to `<column>.1`
+        dup_df.to_csv(tmp_path / "table.tsv", sep="\t", index=False)
+        with pytest.raises(
+            DuplicateColumnsError,
+            match=f": {column}\\. File: .*table\\.tsv$",
+        ) as exc_info:
+            table_cls.from_tsv("table.tsv", base_path=tmp_path)
+        assert exc_info.value.table == table_cls.__name__
+        assert exc_info.value.duplicate_columns == [column]
+        assert Path(exc_info.value.file) == tmp_path / "table.tsv"
+
+    # an index level with the same name as a column
+    column = df.columns[0]
+    with pytest.raises(DuplicateColumnsError, match=f": {column}\\.$"):
+        table_cls.from_df(df.set_index(column).assign(**{column: "x"}))
+
+    # columns that only look like renamed duplicates are fine
+    df.assign(**{"extra.1": "x"}).to_csv(
+        tmp_path / "table.tsv", sep="\t", index=False
+    )
+    table = table_cls.from_tsv("table.tsv", base_path=tmp_path)
+    assert len(table.elements) == 1
+    # empty column names are not duplicates of each other
+    (tmp_path / "table.tsv").write_text(
+        "\t".join([*df.columns, "", ""])
+        + "\n"
+        + "\t".join([*map(str, df.iloc[0]), "", ""])
+        + "\n"
+    )
+    table = table_cls.from_tsv("table.tsv", base_path=tmp_path)
+    assert len(table.elements) == 1
+
+
 @pytest.mark.filterwarnings(
     "ignore:.*Parameter scales are not supported in PEtab v2.*:UserWarning"
 )
@@ -617,7 +672,9 @@ def test_from_df_malformed_columns():
             C.LOWER_BOUND,
         ],
     )
-    with pytest.raises(ValueError, match=f"Duplicate column.*{C.LOWER_BOUND}"):
+    with pytest.raises(
+        DuplicateColumnsError, match=f"duplicate column.*{C.LOWER_BOUND}"
+    ):
         ParameterTable.from_df(df)
 
     with pytest.raises(MissingColumnsError, match=C.PARAMETER_ID):
@@ -1463,6 +1520,24 @@ def test_petablint_v2(tmpdir):
     assert result.returncode == 1
     assert (
         f"ConditionTable has 1 row(s) with empty {CONDITION_ID}. File:"
+        in output
+    )
+    assert "Traceback" not in output
+
+    # duplicate columns are reported without a traceback
+    problem.to_files(Path(tmpdir))
+    df = pd.read_csv(Path(tmpdir, "conditions.tsv"), sep="\t")
+    df.insert(len(df.columns), CONDITION_ID, df[CONDITION_ID], True)
+    df.to_csv(Path(tmpdir, "conditions.tsv"), sep="\t", index=False)
+    result = subprocess.run(  # noqa S607
+        ["petablint", str(Path(tmpdir, "problem.yaml"))],  # noqa S607
+        capture_output=True,
+        text=True,
+    )
+    output = result.stdout + result.stderr
+    assert result.returncode == 1
+    assert (
+        f"ConditionTable has duplicate column(s): {CONDITION_ID}. File:"
         in output
     )
     assert "Traceback" not in output
