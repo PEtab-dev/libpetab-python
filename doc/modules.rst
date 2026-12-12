@@ -42,3 +42,4 @@ API Reference
    petab.v2.options
    petab.v2.petab1to2
    petab.v2.reparametrize
+   petab.v2.sbml

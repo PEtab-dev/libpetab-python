@@ -24,6 +24,7 @@ from ..version import __version__  # noqa: F401
 from . import (  # noqa: F401
     C,
     models,
+    sbml,
 )
 from .conditions import *
 from .core import *
