@@ -16,6 +16,7 @@ import pysb
 from .._utils import _generate_path
 from ..v1.lint import is_valid_identifier
 from . import MODEL_TYPE_PYSB
+from ._entities import EntityCategory, EntityDynamics, EntityInfo
 from .model import Model
 
 __all__ = ["PySBModel", "parse_species_name", "pattern_from_string"]
@@ -182,28 +183,69 @@ class PySBModel(Model):
         except ValueError:
             return False
 
-        for mp in pattern.monomer_patterns:
-            if not mp.is_site_concrete():
-                return False
-            # is_site_concrete() doesn't check this for duplicate sites
-            for site, count in Counter(mp.monomer.sites).items():
-                if site not in mp.site_conditions:
-                    return False
-                site_value = mp.site_conditions[site]
-                if (
-                    isinstance(site_value, pysb.MultiState)
-                    and len(site_value) != count
-                ):
-                    return False
+        return _is_concrete_species(pattern)
 
-        # each bond has to connect exactly two sites
-        bond_counts = Counter(
-            bond
-            for mp in pattern.monomer_patterns
-            for site_value in mp.site_conditions.values()
-            for bond in _iter_bonds(site_value)
-        )
-        return all(count == 2 for count in bond_counts.values())
+    def _iter_entities(
+        self, ids: Iterable[str] | None = None
+    ) -> Iterator[EntityInfo]:
+        """Iterate over the entities of the model.
+
+        Components are classified by their type:
+        parameters are model parameters, compartments are compartments,
+        observables and global expressions are algebraic quantities,
+        and monomers, rules, local expressions, and other components are
+        non-quantities.
+
+        By default, the species included are those of the model's initial
+        conditions (:class:`pysb.Initial`), identified by their pattern.
+        If ``ids`` is given, any ID that is not the name of a component is
+        interpreted as a species pattern (see :func:`pattern_from_string`).
+        A pattern with all sites of all monomers specified and all bonds
+        paired is a species, whether or not the model's rules generate it.
+        It is constant if it is the pattern of a fixed initial condition,
+        and differential otherwise.
+        In a model with compartments, the pattern has to specify the
+        compartment.
+
+        See :meth:`petab._models.model.Model._iter_entities`.
+        """
+        if ids is None:
+            yield from map(_classify_pysb_component, self.model.components)
+            for initial in self.model.initials:
+                yield _species_entity(str(initial.pattern), initial.fixed)
+            return
+
+        # `Model.components` is rebuilt on each access
+        components = self.model.components
+        # fixed initials, by the monomers of their pattern, to avoid
+        #  matching every pattern against every fixed initial
+        #  (fixed initials of the same monomers are still matched pairwise)
+        fixed_initials: dict[tuple[str, ...], list[pysb.ComplexPattern]] = {}
+        for initial in self.model.initials:
+            if initial.fixed:
+                fixed_initials.setdefault(
+                    _monomer_names(initial.pattern), []
+                ).append(initial.pattern)
+
+        for id_ in dict.fromkeys(ids):
+            if (component := components.get(id_)) is not None:
+                yield _classify_pysb_component(component)
+                continue
+            try:
+                pattern = pattern_from_string(id_, self.model)
+            except ValueError:
+                continue
+            if not _is_concrete_species(pattern) or (
+                self.model.compartments and not pattern.is_concrete()
+            ):
+                continue
+            fixed = any(
+                initial_pattern.is_equivalent_to(pattern)
+                for initial_pattern in fixed_initials.get(
+                    _monomer_names(pattern), ()
+                )
+            )
+            yield _species_entity(id_, fixed)
 
     def get_compartment_ids(self) -> Iterable[str]:
         return (compartment.name for compartment in self.model.compartments)
@@ -353,6 +395,81 @@ def pattern_from_string(string: str, model: pysb.Model) -> pysb.ComplexPattern:
         # PySB raises ValueError, KeyError, or bare Exception
         #  for invalid patterns
         raise invalid() from e
+
+
+def _is_concrete_species(pattern: pysb.ComplexPattern) -> bool:
+    """Check whether a pattern specifies a single species.
+
+    All sites of all monomers have to be specified, and each bond has to
+    connect exactly two sites. The compartment is not checked.
+    """
+    for mp in pattern.monomer_patterns:
+        if not mp.is_site_concrete():
+            return False
+        # is_site_concrete() doesn't check this for duplicate sites
+        for site, count in Counter(mp.monomer.sites).items():
+            if site not in mp.site_conditions:
+                return False
+            site_value = mp.site_conditions[site]
+            if (
+                isinstance(site_value, pysb.MultiState)
+                and len(site_value) != count
+            ):
+                return False
+
+    # each bond has to connect exactly two sites
+    bond_counts = Counter(
+        bond
+        for mp in pattern.monomer_patterns
+        for site_value in mp.site_conditions.values()
+        for bond in _iter_bonds(site_value)
+    )
+    return all(count == 2 for count in bond_counts.values())
+
+
+def _monomer_names(pattern: pysb.ComplexPattern) -> tuple[str, ...]:
+    """Get the sorted names of the monomers of a pattern.
+
+    Patterns that are equivalent (:meth:`pysb.ComplexPattern.is_equivalent_to`)
+    have the same monomer names; the converse does not hold.
+    """
+    return tuple(sorted(mp.monomer.name for mp in pattern.monomer_patterns))
+
+
+def _species_entity(id_: str, fixed: bool) -> EntityInfo:
+    """Describe a species."""
+    return EntityInfo(
+        id=id_,
+        category=EntityCategory.SPECIES,
+        dynamics=(
+            EntityDynamics.CONSTANT if fixed else EntityDynamics.DIFFERENTIAL
+        ),
+        native_type="pysb:species",
+    )
+
+
+def _classify_pysb_component(component: pysb.Component) -> EntityInfo:
+    """Describe a PySB model component."""
+    if isinstance(component, pysb.Parameter):
+        category = EntityCategory.PARAMETER
+        dynamics = EntityDynamics.CONSTANT
+    elif isinstance(component, pysb.Compartment):
+        category = EntityCategory.COMPARTMENT
+        dynamics = EntityDynamics.CONSTANT
+    elif isinstance(component, pysb.Observable) or (
+        isinstance(component, pysb.Expression) and not component.is_local
+    ):
+        category = EntityCategory.OTHER_QUANTITY
+        dynamics = EntityDynamics.ALGEBRAIC
+    else:
+        category = EntityCategory.NON_QUANTITY
+        dynamics = None
+    return EntityInfo(
+        id=component.name,
+        category=category,
+        dynamics=dynamics,
+        native_type=f"pysb:{type(component).__name__}",
+    )
 
 
 def _iter_bonds(site_value) -> Iterator[int]:
