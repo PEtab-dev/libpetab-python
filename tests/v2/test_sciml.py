@@ -1,3 +1,6 @@
+import subprocess
+import sys
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -22,6 +25,38 @@ from petab.v2.extensions.sciml_lint import (
     CheckSciMLParameterTable,
 )
 from petab.v2.models.sbml_model import SbmlModel
+
+
+def test_petab_sciml_imported_lazily():
+    """petab_sciml is only imported when the SciML extension is used."""
+    code = (
+        "import sys, petab.v2, petab.v2.lint; "
+        "petab.v2.Problem().validate(); "
+        "assert 'petab_sciml' not in sys.modules; "
+        "petab.v2.lint.CheckArrayDataFiles; "
+        "assert 'petab_sciml' in sys.modules"
+    )
+    subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code], check=True, timeout=120
+    )
+
+
+def test_sciml_validation_tasks():
+    from petab.v2 import lint
+
+    tasks = lint.sciml_validation_tasks
+    assert tasks is lint.sciml_validation_tasks
+    assert tasks[: len(lint.default_validation_tasks)] == (
+        lint.default_validation_tasks
+    )
+    assert {type(t) for t in tasks[len(lint.default_validation_tasks) :]} == {
+        CheckArrayDataFiles,
+        CheckHybridizationTable,
+        CheckNeuralNetworkModel,
+        CheckSciMLConditionTable,
+        CheckSciMLParameterTable,
+    }
+    assert "sciml_validation_tasks" in dir(lint)
 
 
 def _get_test_problem():

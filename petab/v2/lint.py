@@ -1620,23 +1620,62 @@ default_validation_tasks = [
     CheckMappingTable(),
 ]
 
-# Import SciML validation from sciml_lint at the end to avoid circular
-# imports.
-try:
-    from ..v2.extensions.sciml_lint import (
-        CheckArrayDataFiles,
-        CheckHybridizationTable,
-        CheckNeuralNetworkModel,
-        CheckSciMLConditionTable,
-        CheckSciMLParameterTable,
-    )
+_SCIML_TASK_NAMES = (
+    "CheckArrayDataFiles",
+    "CheckHybridizationTable",
+    "CheckNeuralNetworkModel",
+    "CheckSciMLConditionTable",
+    "CheckSciMLParameterTable",
+)
 
-    sciml_validation_tasks = default_validation_tasks + [
-        CheckNeuralNetworkModel(),
-        CheckHybridizationTable(),
-        CheckSciMLConditionTable(),
-        CheckArrayDataFiles(),
-        CheckSciMLParameterTable(),
-    ]
-except ImportError:
-    sciml_validation_tasks = default_validation_tasks
+
+def _import_sciml_lint():
+    """Import :mod:`petab.v2.extensions.sciml_lint`.
+
+    Return ``None`` if ``petab_sciml`` is not installed.
+    """
+    try:
+        from .extensions import sciml_lint
+    except ModuleNotFoundError as e:
+        if e.name == "petab_sciml":
+            return None
+        raise
+    return sciml_lint
+
+
+def __getattr__(name: str):
+    """Resolve the SciML validation tasks on first access.
+
+    This avoids importing ``petab_sciml`` (and its dependencies) unless
+    needed.
+    """
+    if name in _SCIML_TASK_NAMES:
+        if (sciml_lint := _import_sciml_lint()) is None:
+            raise AttributeError(
+                f"module {__name__!r} has no attribute {name!r} "
+                "(requires petab_sciml)"
+            )
+        value = getattr(sciml_lint, name)
+    elif name == "sciml_validation_tasks":
+        if (sciml_lint := _import_sciml_lint()) is None:
+            value = default_validation_tasks
+        else:
+            value = default_validation_tasks + [
+                sciml_lint.CheckNeuralNetworkModel(),
+                sciml_lint.CheckHybridizationTable(),
+                sciml_lint.CheckSciMLConditionTable(),
+                sciml_lint.CheckArrayDataFiles(),
+                sciml_lint.CheckSciMLParameterTable(),
+            ]
+    else:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+    # cache, so that later accesses return the same object
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(
+        set(globals()) | set(_SCIML_TASK_NAMES) | {"sciml_validation_tasks"}
+    )
