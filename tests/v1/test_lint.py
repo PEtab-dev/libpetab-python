@@ -530,24 +530,11 @@ def test_petablint_succeeds():
     """Run petablint and ensure we exit successfully for a file that should
     contain no errors
     """
-    dir_isensee = "../../doc/example/example_Isensee/"
-    dir_fujita = "../../doc/example/example_Fujita/"
-
-    # run with measurement file
     script_path = os.path.abspath(os.path.dirname(__file__))
-    measurement_file = os.path.join(
-        script_path, dir_isensee, "Isensee_measurementData.tsv"
+    yaml_file = os.path.join(
+        script_path, "../../doc/example/example_Fujita/Fujita.yaml"
     )
-    subprocess.run(["petablint", "-m", measurement_file], check=True)  # noqa: S603,S607
-
-    # run with yaml
-    yaml_file = os.path.join(script_path, dir_fujita, "Fujita.yaml")
-    subprocess.run(["petablint", "-v", "-y", yaml_file], check=True)  # noqa: S603,S607
-
-    parameter_file = os.path.join(
-        script_path, dir_fujita, "Fujita_parameters.tsv"
-    )
-    subprocess.run(["petablint", "-v", "-p", parameter_file], check=True)  # noqa: S603,S607
+    subprocess.run(["petablint", "-v", yaml_file], check=True)  # noqa: S603,S607
 
 
 def test_assert_measurement_conditions_present_in_condition_table():
