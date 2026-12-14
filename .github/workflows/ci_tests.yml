@@ -56,14 +56,15 @@ jobs:
         test -n "$BNG2"
         echo "BNGPATH=$(dirname "$BNG2")" >> "$GITHUB_ENV"
 
+    - name: Check BioNetGen
+      # BNGL tests are skipped without BNG2.pl
+      if: matrix.platform == 'ubuntu-latest'
+      run: test -f "$BNGPATH/BNG2.pl"
+
     - name: Unit tests
       run: |
         uv sync --no-default-groups --group test
         uv pip list
-        # BNGL tests are skipped without BNG2.pl
-        if [ "${{ matrix.platform }}" = ubuntu-latest ]; then
-          test -f "$BNGPATH/BNG2.pl"
-        fi
         uv run pytest ${{ env.COVERAGE_ARGS }} --durations=10 tests
 
     - name: Coverage
