@@ -1007,7 +1007,16 @@ class Experiment(BaseModel):
 
 
 class ExperimentTable(BaseTable[Experiment]):
-    """PEtab experiment table."""
+    """PEtab experiment table.
+
+    Extra columns are stored as extra fields of the respective
+    :class:`ExperimentPeriod`. Their non-empty values must be the same in
+    all rows with the same experiment ID and time. Empty values are treated
+    as missing. When writing, extra fields of an :class:`Experiment` or
+    :class:`ExperimentPeriod` are written to all rows of the respective
+    experiment or period. Therefore, a value given only in some rows of a
+    period is written to all its rows.
+    """
 
     _required_columns: ClassVar[list[str]] = C.EXPERIMENT_DF_REQUIRED_COLS
     _id_column: ClassVar[str] = C.EXPERIMENT_ID
@@ -1020,21 +1029,60 @@ class ExperimentTable(BaseTable[Experiment]):
     @classmethod
     def _from_df(cls, df: pd.DataFrame, **kwargs) -> ExperimentTable:
         """Create an ExperimentTable from a DataFrame."""
+        if "condition_ids" in df.columns:
+            raise TableError(
+                "ExperimentTable must not contain a column named "
+                "'condition_ids'."
+            )
+        if non_str := [c for c in df.columns if not isinstance(c, str)]:
+            raise TableError(
+                f"ExperimentTable column names must be strings: {non_str}"
+            )
+        # experiment ID -> time -> rows, in order of first occurrence
+        rows_by_id: dict[str, dict] = {}
+        for row in _records(df):
+            experiment_id = row.pop(C.EXPERIMENT_ID)
+            time = row.pop(C.TIME)
+            rows_by_id.setdefault(experiment_id, {}).setdefault(
+                time, []
+            ).append(row)
+
         experiments = []
-        for experiment_id, cur_exp_df in df.groupby(C.EXPERIMENT_ID):
+        for experiment_id, rows_by_time in rows_by_id.items():
             periods = []
-            for timepoint in cur_exp_df[C.TIME].unique():
+            for time, rows in rows_by_time.items():
                 condition_ids = [
-                    cid
-                    for cid in cur_exp_df.loc[
-                        cur_exp_df[C.TIME] == timepoint, C.CONDITION_ID
-                    ]
-                    if not pd.isna(cid)
+                    row[C.CONDITION_ID]
+                    for row in rows
+                    if not pd.isna(row[C.CONDITION_ID])
                 ]
+                extras = {}
+                for column in rows[0]:
+                    if column == C.CONDITION_ID:
+                        continue
+                    # empty cells are missing values
+                    values = [
+                        row[column] for row in rows if not _is_na(row[column])
+                    ]
+                    if not values:
+                        continue
+                    value = values[0]
+                    if not all(_same_value(value, v) for v in values):
+                        raise TableError(
+                            f"Experiment {experiment_id!r}, time {time}: "
+                            f"extra column {column!r} has different values "
+                            f"within one period: {values}. Values of extra "
+                            "columns must be the same for all rows with the "
+                            "same experiment ID and time."
+                        )
+                    extras[column] = value
                 periods.append(
-                    ExperimentPeriod(
-                        time=timepoint,
-                        condition_ids=condition_ids,
+                    ExperimentPeriod.model_validate(
+                        {
+                            C.TIME: time,
+                            "condition_ids": condition_ids,
+                            **extras,
+                        }
                     )
                 )
             experiments.append(Experiment(id=experiment_id, periods=periods))
@@ -1047,21 +1095,70 @@ class ExperimentTable(BaseTable[Experiment]):
 
     def _to_df(self) -> pd.DataFrame:
         """Convert the ExperimentTable to a DataFrame."""
-        records = [
-            {
-                C.EXPERIMENT_ID: experiment.id,
-                C.TIME: period.time,
-                C.CONDITION_ID: condition_id,
-            }
-            for experiment in self.experiments
-            for period in experiment.periods
-            for condition_id in period.condition_ids or [""]
-        ]
+        records = []
+        for experiment in self.experiments:
+            for period in experiment.periods:
+                extras = _merge_extras(experiment, period)
+                records.extend(
+                    {
+                        C.EXPERIMENT_ID: experiment.id,
+                        C.TIME: period.time,
+                        C.CONDITION_ID: condition_id,
+                        **extras,
+                    }
+                    for condition_id in period.condition_ids or [""]
+                )
         return (
             pd.DataFrame(records)
             if records
             else pd.DataFrame(columns=self._standard_columns())
         )
+
+
+def _merge_extras(
+    experiment: Experiment, period: ExperimentPeriod
+) -> dict[str, Any]:
+    """Merge the extra fields of an experiment and one of its periods.
+
+    NaN values are treated as missing.
+    """
+    extras = {
+        key: value
+        for key, value in (experiment.model_extra or {}).items()
+        if not _is_na(value)
+    }
+    for key, value in (period.model_extra or {}).items():
+        if _is_na(value):
+            continue
+        if key in extras and not _same_value(extras[key], value):
+            raise ValueError(
+                f"Experiment {experiment.id!r}, time {period.time}: extra "
+                f"field {key!r} has different values for the experiment "
+                f"({extras[key]!r}) and the period ({value!r})."
+            )
+        extras[key] = value
+    if clashes := set(extras) & {
+        *C.EXPERIMENT_DF_REQUIRED_COLS,
+        "condition_ids",
+    }:
+        raise ValueError(
+            f"Experiment {experiment.id!r}, time {period.time}: extra "
+            f"field(s) {sorted(clashes)} clash with standard columns."
+        )
+    return extras
+
+
+def _is_na(value: Any) -> bool:
+    """Check whether a table value is missing (NaN, None, "", ...)."""
+    return pd.api.types.is_scalar(value) and (pd.isna(value) or value == "")
+
+
+def _same_value(a: Any, b: Any) -> bool:
+    """Check whether two non-missing table values are equal."""
+    try:
+        return bool(a == b)
+    except (TypeError, ValueError):
+        return False
 
 
 class Measurement(BaseModel):
