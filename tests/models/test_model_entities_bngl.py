@@ -36,6 +36,10 @@ begin parameters
   a 2
   b 2*a
   c 2^3
+  d exp(1)
+  # BNG computes these again when the parameters they refer to change
+  e b
+  h exp(a)
   vol 3
   # BNG treats these parameters as functions
   f obsA*2
@@ -61,6 +65,7 @@ end model
 """
 
 PARAMETER = (EntityCategory.PARAMETER, EntityDynamics.CONSTANT)
+DERIVED_PARAMETER = (EntityCategory.PARAMETER, EntityDynamics.ALGEBRAIC)
 FUNCTION = (EntityCategory.OTHER_QUANTITY, EntityDynamics.ALGEBRAIC)
 NON_QUANTITY = (EntityCategory.NON_QUANTITY, None)
 COMPARTMENT = (EntityCategory.COMPARTMENT, EntityDynamics.CONSTANT)
@@ -76,7 +81,9 @@ def bngl_model() -> BnglModel:
 @pytest.mark.parametrize(
     "id_, expected, native_type",
     [
-        *((id_, PARAMETER, "Parameter") for id_ in ("a", "b", "c", "vol")),
+        *((id_, PARAMETER, "Parameter") for id_ in ("a", "c", "d", "vol")),
+        # parameters defined by expressions of other parameters
+        *((id_, DERIVED_PARAMETER, "Parameter") for id_ in ("b", "e", "h")),
         ("later", PARAMETER, "Parameter"),
         # parameters that BNG treats as functions: referring to an
         # observable, a function, or a parameter defined later
@@ -134,7 +141,7 @@ def test_bngl_non_entities(bngl_model, id_):
 def test_bngl_iter_entities(bngl_model):
     entities = assert_consistent(bngl_model)
     assert entities.keys() == {
-        *("a", "b", "c", "vol", "later"),
+        *("a", "b", "c", "d", "e", "h", "vol", "later"),
         *("f", "g", "fw", "fn", "fl", "loc"),
         *("obsA", "X", "cyt", "mem", "A", "B", "C"),
         "@cyt::A(b,s~u)",
@@ -151,11 +158,11 @@ def test_bngl_iter_entities(bngl_model):
 def test_bngl_parameters(bngl_model):
     """Parameters that BNG treats as functions are not parameters."""
     assert set(bngl_model.get_parameter_ids()) == {
-        "a",
-        "b",
-        "c",
-        "vol",
-        "later",
+        *("a", "b", "c", "d", "e", "h", "vol", "later"),
+    }
+    # not the parameters defined by expressions of other parameters
+    assert set(bngl_model.get_valid_parameters_for_parameter_table()) == {
+        *("a", "c", "d", "vol", "later"),
     }
     assert dict(bngl_model.get_free_parameter_ids_with_values()) == {
         "a": 2,
@@ -163,9 +170,7 @@ def test_bngl_parameters(bngl_model):
         "later": 3,
     }
     assert set(bngl_model.get_valid_ids_for_condition_table()) == {
-        "a",
-        "b",
-        "c",
+        *("a", "b", "c", "d", "e", "h"),
         "vol",
         "later",
         "cyt",
@@ -195,3 +200,35 @@ def test_bngl_function_like_parameters_in_lint():
     assert issue.message == "Condition table contains invalid targets: {'f'}"
     issue = CheckAllParametersPresentInParameterTable().run(problem)
     assert issue.message == "Extraneous parameter(s) in parameter table: {'g'}"
+
+
+def test_bngl_derived_parameters_in_lint():
+    """Parameters defined by expressions of other parameters are no valid
+    condition targets or parameter table entries; the parameters they refer
+    to are."""
+    from petab.v2 import Problem
+    from petab.v2.lint import (
+        CheckAllParametersPresentInParameterTable,
+        CheckModelEntityEligibility,
+    )
+
+    problem = Problem()
+    problem.model = BnglModel(BNGL_MODEL, model_id="m")
+    problem.add_condition("c1", a=2)
+    problem.add_parameter("vol", estimate=False, nominal_value=1)
+    for task in (
+        CheckModelEntityEligibility(),
+        CheckAllParametersPresentInParameterTable(),
+    ):
+        assert task.run(problem) is None
+
+    problem.add_condition("c2", b=2)
+    issue = CheckModelEntityEligibility().run(problem)
+    assert issue.message == (
+        "`b` (bngl:Parameter) cannot be a condition target: "
+        "the model defines its value algebraically."
+    )
+
+    problem.add_parameter("e", estimate=False, nominal_value=1)
+    issue = CheckAllParametersPresentInParameterTable().run(problem)
+    assert issue.message == "Extraneous parameter(s) in parameter table: {'e'}"

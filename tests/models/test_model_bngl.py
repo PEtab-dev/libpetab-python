@@ -510,3 +510,25 @@ def test_full_petab_validation_is_clean(tmp_path):
         and issue.level == ValidationIssueSeverity.ERROR
     ]
     assert errors == []
+
+
+def test_unknown_parameter_type_raises(tmp_path):
+    """Unknown BNG parameter types are not silently classified."""
+    from petab._models.bngl_model import _parse_bng_xml
+
+    xml_file = tmp_path / "model.xml"
+    xml = (
+        '<sbml xmlns="http://www.sbml.org/sbml/level3"><model id="m">'
+        "<ListOfParameters>"
+        '<Parameter id="k1" type="Constant" value="1" expr="1"/>'
+        '<Parameter id="k2" type="{type}" value="k1" expr="k1"/>'
+        "</ListOfParameters></model></sbml>"
+    )
+    xml_file.write_text(xml.format(type="Variable"))
+    with pytest.raises(RuntimeError, match=r"\['Variable'\]"):
+        _parse_bng_xml(xml_file, "")
+
+    xml_file.write_text(xml.format(type="ConstantExpression"))
+    info = _parse_bng_xml(xml_file, "")
+    assert info.parameters == {"k1": "1", "k2": "k1"}
+    assert info.derived_parameters == {"k2"}
