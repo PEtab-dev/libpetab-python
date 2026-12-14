@@ -178,9 +178,10 @@ def test_bngl_parameters(bngl_model):
     }
 
 
-def test_bngl_function_like_parameters_in_lint():
-    """Parameters that BNG treats as functions are no valid condition targets
-    or parameter table entries."""
+def test_bngl_parameters_in_lint():
+    """Parameters that BNG treats as functions and parameters defined by
+    expressions of other parameters are no valid condition targets or
+    parameter table entries."""
     from petab.v2 import Problem
     from petab.v2.lint import (
         CheckAllParametersPresentInParameterTable,
@@ -188,47 +189,32 @@ def test_bngl_function_like_parameters_in_lint():
         CheckValidConditionTargets,
     )
 
-    problem = Problem()
-    problem.model = BnglModel(BNGL_MODEL, model_id="m")
-    problem.add_condition("c1", a=2)
-    for task in (CheckValidConditionTargets(), CheckModelEntityEligibility()):
-        assert task.run(problem) is None
-
-    problem.add_condition("c2", f=2)
-    problem.add_parameter("g", estimate=False, nominal_value=1)
-    issue = CheckValidConditionTargets().run(problem)
-    assert issue.message == "Condition table contains invalid targets: {'f'}"
-    issue = CheckAllParametersPresentInParameterTable().run(problem)
-    assert issue.message == "Extraneous parameter(s) in parameter table: {'g'}"
-
-
-def test_bngl_derived_parameters_in_lint():
-    """Parameters defined by expressions of other parameters are no valid
-    condition targets or parameter table entries; the parameters they refer
-    to are."""
-    from petab.v2 import Problem
-    from petab.v2.lint import (
-        CheckAllParametersPresentInParameterTable,
-        CheckModelEntityEligibility,
+    tasks = (
+        CheckValidConditionTargets(),
+        CheckModelEntityEligibility(),
+        CheckAllParametersPresentInParameterTable(),
     )
-
     problem = Problem()
     problem.model = BnglModel(BNGL_MODEL, model_id="m")
     problem.add_condition("c1", a=2)
     problem.add_parameter("vol", estimate=False, nominal_value=1)
-    for task in (
-        CheckModelEntityEligibility(),
-        CheckAllParametersPresentInParameterTable(),
-    ):
+    for task in tasks:
         assert task.run(problem) is None
 
-    problem.add_condition("c2", b=2)
-    issue = CheckModelEntityEligibility().run(problem)
-    assert issue.message == (
-        "`b` (bngl:Parameter) cannot be a condition target: "
-        "the model defines its value algebraically."
-    )
-
+    # function-like `f`, derived `b`
+    problem.add_condition("c2", f=2, b=2)
+    # function-like `g`, derived `e`
+    problem.add_parameter("g", estimate=False, nominal_value=1)
     problem.add_parameter("e", estimate=False, nominal_value=1)
-    issue = CheckAllParametersPresentInParameterTable().run(problem)
-    assert issue.message == "Extraneous parameter(s) in parameter table: {'e'}"
+    messages = [task.run(problem).message for task in tasks]
+    assert messages[:2] == [
+        "Condition table contains invalid targets: {'f'}",
+        (
+            "`b` (bngl:Parameter) cannot be a condition target: "
+            "the model defines its value algebraically."
+        ),
+    ]
+    assert messages[2] in (
+        f"Extraneous parameter(s) in parameter table: {{{ids}}}"
+        for ids in ("'e', 'g'", "'g', 'e'")
+    )

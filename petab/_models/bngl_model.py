@@ -411,15 +411,7 @@ class BnglModel(Model):
         return [p for p in bng.parameters if p not in bng.derived_parameters]
 
     def has_entity_with_id(self, entity_id) -> bool:
-        bng = self._bng
-        return (
-            entity_id in bng.parameters
-            or entity_id in bng.functions
-            or entity_id in bng.observables
-            or entity_id in bng.compartments
-            or entity_id in bng.molecule_types
-            or entity_id in bng.species
-        )
+        return self._bng.classify(entity_id) is not None
 
     def get_valid_ids_for_condition_table(self) -> Iterable[str]:
         return list(self._bng.parameters) + list(self._bng.compartments)
@@ -462,7 +454,9 @@ class BnglModel(Model):
         parameters that BNG treats as functions (e.g., because they refer
         to observables) and functions without arguments are algebraic
         quantities, as are observables;
-        compartments are compartments; their size is constant;
+        compartments are compartments; their size is constant (BNG computes
+        a size that refers to parameters again when these parameters
+        change, but its XML only contains the evaluated size);
         seed species are species, constant if their amount is fixed
         (``$``), and differential otherwise;
         functions with arguments and molecule types are non-quantities.
@@ -612,8 +606,9 @@ def _read_with_bng(text: str) -> _BngModelInfo:
                 timeout=120,
                 cwd=tmp,
                 check=False,
-                # BNG2.pl loads its modules from BNGPATH, if set
-                env=os.environ | {"BNGPATH": str(Path(bng2).parent)},
+                # BNG2.pl loads its modules from BNGPATH, if set. Resolved,
+                #  since BNG2.pl may be a symlink.
+                env=os.environ | {"BNGPATH": str(Path(bng2).resolve().parent)},
             )
         except (OSError, subprocess.SubprocessError) as e:
             raise RuntimeError(f"Running {bng2} failed: {e}") from e

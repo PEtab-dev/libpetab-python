@@ -60,6 +60,10 @@ jobs:
       run: |
         uv sync --no-default-groups --group test
         uv pip list
+        # BNGL tests are skipped without BNG2.pl
+        if [ "${{ matrix.platform }}" = ubuntu-latest ]; then
+          test -f "$BNGPATH/BNG2.pl"
+        fi
         uv run pytest ${{ env.COVERAGE_ARGS }} --durations=10 tests
 
     - name: Coverage
