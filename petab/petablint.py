@@ -8,6 +8,7 @@ import sys
 import typing
 
 import pydantic
+import yaml
 from colorama import Fore
 from colorama import init as init_colorama
 from jsonschema.exceptions import ValidationError as SchemaValidationError
@@ -15,6 +16,7 @@ from jsonschema.exceptions import ValidationError as SchemaValidationError
 import petab.v1 as petab
 from petab.v1 import validate_yaml_semantics, validate_yaml_syntax
 from petab.v1.C import FORMAT_VERSION
+from petab.v1.yaml import get_path_prefix, load_yaml
 from petab.versions import get_major_version
 
 logger = logging.getLogger(__name__)
@@ -167,8 +169,24 @@ def main():
         ch.setLevel(logging.WARNING)
 
     if args.yaml_file_name:
+        # Load the YAML file only once; it may be a remote URL.
         try:
-            validate_yaml_syntax(args.yaml_file_name)
+            yaml_config = load_yaml(args.yaml_file_name)
+        except (OSError, ValueError, yaml.YAMLError) as e:
+            logger.error(
+                f"Failed to read YAML file `{args.yaml_file_name}`: {e}"
+            )
+            sys.exit(1)
+        if not isinstance(yaml_config, dict):
+            logger.error(
+                f"YAML file `{args.yaml_file_name}` does not contain a "
+                "PEtab problem configuration."
+            )
+            sys.exit(1)
+        base_path = get_path_prefix(args.yaml_file_name)
+
+        try:
+            validate_yaml_syntax(yaml_config)
         except SchemaValidationError as e:
             path = ""
             if e.absolute_path:
@@ -188,21 +206,43 @@ def main():
             logger.error(e)
             sys.exit(1)
 
-        match get_major_version(args.yaml_file_name):
+        match get_major_version(yaml_config):
             case 1:
-                validate_yaml_semantics(args.yaml_file_name)
-
-                if petab.is_composite_problem(args.yaml_file_name):
+                if petab.is_composite_problem(yaml_config):
+                    # Only check that the referenced files are readable.
                     # TODO: further checking:
                     #  https://github.com/ICB-DCM/PEtab/issues/191
                     #  petab.CompositeProblem.from_yaml(args.yaml_file_name)
+                    try:
+                        validate_yaml_semantics(
+                            yaml_config, path_prefix=base_path
+                        )
+                    except AssertionError as e:
+                        logger.error(e)
+                        sys.exit(1)
                     return
 
-                problem = petab.Problem.from_yaml(args.yaml_file_name)
+                # Loading the problem also checks that the referenced files
+                #  are readable, so `validate_yaml_semantics` isn't needed.
+                try:
+                    problem = petab.Problem.from_yaml(
+                        yaml_config, base_path=base_path
+                    )
+                except (OSError, ValueError, NotImplementedError) as e:
+                    logger.debug("Traceback:", exc_info=True)
+                    logger.error(f"Failed to load PEtab problem: {e}")
+                    # Parser errors don't name the file; find it.
+                    try:
+                        validate_yaml_semantics(
+                            yaml_config, path_prefix=base_path
+                        )
+                    except AssertionError as e2:
+                        logger.error(e2)
+                    sys.exit(1)
                 ret = petab.lint.lint_problem(problem)
                 sys.exit(ret)
             case 2:
-                from petab.v2.core import TableError
+                from petab.v2.core import Problem, TableError
                 from petab.v2.lint import (
                     ValidationIssueSeverity,
                     lint_problem,
@@ -214,7 +254,10 @@ def main():
                     else ValidationIssueSeverity.ERROR
                 )
                 try:
-                    validation_issues = lint_problem(args.yaml_file_name)
+                    problem = Problem.from_yaml(
+                        yaml_config, base_path=base_path
+                    )
+                    validation_issues = lint_problem(problem)
                     # Handle petab.v2.lint.ValidationTask issues
                     validation_issues.log(logger=logger)
                     if any(
@@ -235,6 +278,10 @@ def main():
                     sys.exit(1)
                 except TableError as e:
                     logger.error(str(e))
+                    sys.exit(1)
+                except OSError as e:
+                    logger.debug("Traceback:", exc_info=True)
+                    logger.error(f"Failed to load PEtab problem: {e}")
                     sys.exit(1)
 
             case _:
