@@ -14,17 +14,6 @@ from pydantic import AnyUrl, BaseModel, ConfigDict, Field, field_validator
 from petab._utils import _generate_path
 from petab.v1.math import petab_math_str, sympify_petab
 
-try:
-    from petab_sciml import (
-        ALL_CONDITION_IDS,
-        ArrayData,
-        ArrayDataStandard,
-        NNModel,
-        NNModelStandard,
-    )
-except ModuleNotFoundError:
-    pass
-
 from .. import C
 from . import ExtensionConfig
 
@@ -244,6 +233,8 @@ class SciMLExt:
 
     def add_neural_network_from_dict(self, model_id: str, nn_dict: dict):
         """Add a neural network from a dictionary."""
+        from petab_sciml import NNModel
+
         nn_model = NNModel.model_validate(nn_dict)
         nn_model.nn_model_id = model_id
         self.neural_networks.append(nn_model)
@@ -255,6 +246,8 @@ class SciMLExt:
         base_path: str | Path | None = None,
     ):
         """Add a neural network from a YAML file."""
+        from petab_sciml import NNModelStandard
+
         self.neural_networks.append(
             NNModelStandard.load_data(
                 _generate_path(file_path=file_path, base_path=base_path),
@@ -264,6 +257,8 @@ class SciMLExt:
 
     def add_array_data_from_dict(self, array_data: dict):
         """Add array data from a dictionary."""
+        from petab_sciml import ArrayData
+
         self.array_data_files.append(ArrayData.model_validate(array_data))
 
     def add_array_data_from_hdf5(
@@ -272,6 +267,8 @@ class SciMLExt:
         base_path: str | Path | None = None,
     ):
         """Add array data from an HDF5 file."""
+        from petab_sciml import ArrayDataStandard
+
         self.array_data_files.append(
             ArrayDataStandard.load_data(_generate_path(file_path, base_path))
         )
@@ -335,6 +332,8 @@ class SciMLExt:
         The name of the global dataset (``0``) is not a condition ID and is
         excluded.
         """
+        from petab_sciml import ALL_CONDITION_IDS
+
         condition_ids = set()
         for array_data in self.array_data_files:
             for input_data in array_data.inputs.values():
