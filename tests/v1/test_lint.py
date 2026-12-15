@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 from math import nan
 from unittest.mock import patch
@@ -577,6 +578,43 @@ def test_petablint_succeeds():
         script_path, "../../doc/example/example_Fujita/Fujita.yaml"
     )
     subprocess.run(["petablint", "-v", yaml_file], check=True)  # noqa: S603,S607
+
+
+def test_petablint_composite_problem_fails(tmp_path):
+    """Check that petablint fails for composite problems, which it cannot
+    validate, instead of reporting success."""
+    fujita_dir = os.path.join(
+        os.path.dirname(__file__), "../../doc/example/example_Fujita"
+    )
+    sub_problem = {
+        SBML_FILES: ["Fujita_model.xml"],
+        CONDITION_FILES: ["Fujita_experimentalCondition.tsv"],
+        MEASUREMENT_FILES: ["Fujita_measurementData.tsv"],
+        OBSERVABLE_FILES: ["Fujita_observables.tsv"],
+    }
+    yaml_config = {
+        FORMAT_VERSION: 1,
+        PARAMETER_FILE: "Fujita_parameters.tsv",
+        PROBLEMS: [sub_problem, sub_problem],
+    }
+    for file_name in [
+        yaml_config[PARAMETER_FILE],
+        *(f for files in sub_problem.values() for f in files),
+    ]:
+        shutil.copy(os.path.join(fujita_dir, file_name), tmp_path)
+    yaml_file = tmp_path / "problem.yaml"
+    petab.yaml.write_yaml(yaml_config, yaml_file)
+    assert petab.is_composite_problem(yaml_file)
+
+    result = subprocess.run(  # noqa: S603
+        ["petablint", str(yaml_file)],  # noqa: S607
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "multiple models" in result.stderr
+    assert "Traceback" not in result.stderr
 
 
 def test_assert_measurement_conditions_present_in_condition_table():
