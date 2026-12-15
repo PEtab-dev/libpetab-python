@@ -2292,3 +2292,19 @@ def test_mapping_reserved_model_id():
     """Test that model entities with reserved IDs can be aliased."""
     Mapping(petab_id="t", model_id="time")
     Mapping(petab_id="max_", model_id="Max")
+
+
+@pytest.mark.parametrize("table", ["condition", "experiment", "mapping"])
+def test_get_df_duplicate_columns(table, tmp_path):
+    """The `get_*_df` functions reject duplicate columns in files."""
+    import petab.v2 as petab
+
+    reader = getattr(petab, f"get_{table}_df")
+    file = tmp_path / "table.tsv"
+    file.write_text("a\tb\ta\n1\t2\t3\n")
+    with pytest.raises(
+        DuplicateColumnsError,
+        match=f"^{table.capitalize()} table has duplicate column.*: a\\. "
+        "File: .*table\\.tsv$",
+    ):
+        reader(file)
