@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 import typing
 import warnings
@@ -1495,19 +1496,25 @@ def _get_model_id_resolver(
     otherwise.
     """
     model = problem.model
-    is_model_entity = model._get_model_entity_checker()
-    aliases = {
-        m.petab_id: m.model_id
-        for m in problem.mappings
-        if m.model_id
-        and (
-            is_model_entity(m.model_id)
-            # e.g., PySB species patterns
-            or model.is_state_variable(m.model_id)
-        )
-    }
+
+    # built on first use; scanning the model can be expensive
+    @functools.cache
+    def get_lookups():
+        is_model_entity = model._get_model_entity_checker()
+        aliases = {
+            m.petab_id: m.model_id
+            for m in problem.mappings
+            if m.model_id
+            and (
+                is_model_entity(m.model_id)
+                # e.g., PySB species patterns
+                or model.is_state_variable(m.model_id)
+            )
+        }
+        return is_model_entity, aliases
 
     def resolve(petab_id: str) -> str | None:
+        is_model_entity, aliases = get_lookups()
         if is_model_entity(petab_id):
             return petab_id
         return aliases.get(petab_id)
