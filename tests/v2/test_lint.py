@@ -193,6 +193,82 @@ def test_check_mapping_table(clean_pysb_exports):
     assert "`A` (mapping table petabEntityId, model entity)" in error.message
 
 
+@pytest.mark.parametrize(
+    "model_id",
+    [
+        # no compartment in a model with compartments
+        "A(b=None, s='u')",
+        # not a species
+        "A(s='u') ** C",
+        # no such monomer
+        "B() ** C",
+    ],
+)
+def test_check_mapping_table_undefined_pysb_species(model_id):
+    """PySB patterns must be concrete species of the model."""
+    pysb_model = pysb.Model("test_model", _export=False)
+    A = pysb.Monomer("A", ["b", "s"], {"s": ["u", "p"]}, _export=False)
+    C = pysb.Compartment("C", _export=False)
+    pysb_model.add_component(A)
+    pysb_model.add_component(C)
+    problem = Problem()
+    problem.model = PySBModel(model=pysb_model, model_id="test_model")
+    problem.add_mapping("A_u", "A(b=None, s='u') ** C")
+    check = CheckMappingTable()
+    assert check.run(problem) is None
+
+    problem.add_mapping("x", model_id)
+    assert (error := check.run(problem)) is not None
+    assert error.level == ValidationIssueSeverity.ERROR
+    assert error.message == (
+        "Mapping table refers to model entities that are not defined in "
+        f"any model: `x` -> `{model_id}`."
+    )
+
+
+def test_check_mapping_table_undefined_model_entities():
+    """``modelEntityId``\\ s must be defined in any model."""
+    problem = Problem()
+    problem.models = [
+        SbmlModel.from_antimony("a = 1"),
+        SbmlModel.from_antimony("b = 1"),
+    ]
+    check = CheckMappingTable()
+    # defined in the second model only
+    problem.add_mapping("b", "b")
+    assert check.run(problem) is None
+    problem.add_mapping("y", "y.y")
+    assert check.run(problem).message.endswith(": `y` -> `y.y`.")
+
+    # `Model` subclasses without entity classification (none of the
+    #  built-in ones) are skipped
+    def not_implemented(*args, **kwargs):
+        raise NotImplementedError
+
+    problem.models[1]._iter_entities = not_implemented
+    assert check.run(problem) is None
+
+    # no model: nothing to check against
+    problem.models = []
+    assert check.run(problem) is None
+
+
+def test_identity_mapping_is_no_alias():
+    """An identity mapping does not make an ID a valid condition target."""
+    pysb_model = pysb.Model("test_model", _export=False)
+    pysb_model.add_component(pysb.Monomer("A", _export=False))
+    problem = Problem()
+    problem.model = PySBModel(model=pysb_model, model_id="test_model")
+    problem.add_condition("c1", A=1)
+    check = CheckValidConditionTargets()
+    assert (error := check.run(problem)) is not None
+    assert "invalid targets: {'A'}" in error.message
+
+    problem.add_mapping("A", "A", name="monomer A")
+    assert (error := check.run(problem)) is not None
+    assert "invalid targets: {'A'}" in error.message
+
+
 def test_pysb_species_with_sites_as_condition_target(
     clean_pysb_exports,
 ):
@@ -757,12 +833,92 @@ def test_check_model_entity_eligibility():
         ),
     ]
 
-    # models without entity classification are skipped
+    # `Model` subclasses without entity classification (none of the
+    #  built-in ones) are skipped
     def not_implemented(*args, **kwargs):
         raise NotImplementedError
 
     problem.model._iter_entities = not_implemented
     assert check.run(problem) is None
+
+
+def test_check_model_entity_eligibility_aliases():
+    """Aliases are resolved."""
+    problem = Problem()
+    # `sign`, `Max`, `Abs`, and `Min` are reserved in PEtab (case-insensitive),
+    #  since they are names of math functions, so these model entities need
+    #  aliases
+    problem.model = SbmlModel.from_antimony("""
+        function f(x)
+          x
+        end
+        sign = 1
+        at time > 1: sign = 2
+        Max := 2
+        species S = 1
+        R1: -> ; 1
+    """)
+    problem.model.sbml_model.getFunctionDefinition("f").setId("Abs")
+    problem.model.sbml_model.getSpecies("S").setId("Min")
+    problem.add_mapping("sign_", "sign")
+    problem.add_mapping("max_", "Max")
+    problem.add_mapping("abs_", "Abs")
+    problem.add_mapping("min_", "Min")
+    # identity mapping: no alias
+    problem.add_mapping("R1", "R1")
+    problem.add_parameter("sign_", estimate=False, nominal_value=1)
+    # accepted as an output parameter by
+    #  `CheckAllParametersPresentInParameterTable`
+    problem.add_observable("obs1", "abs_", noise_formula="1")
+    problem.add_parameter("abs_", estimate=False, nominal_value=1)
+    # rejected by `CheckAllParametersPresentInParameterTable`
+    problem.add_parameter("min_", estimate=False, nominal_value=1)
+    problem.add_condition("c1", max_="1")
+    # rejected by `CheckValidConditionTargets`
+    problem.add_condition("c2", R1="1")
+    assert (issue := CheckModelEntityEligibility().run(problem)) is not None
+    assert issue.message.split("\n") == [
+        (
+            "`max_` (alias of `Max`, sbml:Parameter) cannot be a condition "
+            "target: the model defines its value algebraically."
+        ),
+        (
+            "`abs_` (alias of `Abs`, sbml:FunctionDefinition) cannot be "
+            "listed in the parameter table: it is not a model parameter."
+        ),
+        (
+            "`sign_` (alias of `sign`, sbml:Parameter) cannot be listed in "
+            "the parameter table: it is the target of an event assignment."
+        ),
+    ]
+    from petab.v2.lint import get_valid_parameters_for_parameter_table
+
+    assert "min_" not in get_valid_parameters_for_parameter_table(problem)
+    assert "invalid targets: {'R1'}" in (
+        CheckValidConditionTargets().run(problem).message
+    )
+
+    # multiple models: the other tasks don't support those, so all aliased
+    #  parameter-table entries are checked
+    problem.models.append(SbmlModel.from_antimony("x = 1"))
+    assert CheckModelEntityEligibility().run(problem).message.split("\n") == [
+        (
+            "`max_` (alias of `Max`, sbml:Parameter) cannot be a condition "
+            "target: the model defines its value algebraically."
+        ),
+        (
+            "`abs_` (alias of `Abs`, sbml:FunctionDefinition) cannot be "
+            "listed in the parameter table: it is not a model parameter."
+        ),
+        (
+            "`min_` (alias of `Min`, sbml:Species) cannot be listed in the "
+            "parameter table: it is not a model parameter."
+        ),
+        (
+            "`sign_` (alias of `sign`, sbml:Parameter) cannot be listed in "
+            "the parameter table: it is the target of an event assignment."
+        ),
+    ]
 
 
 def _entity(**kwargs):

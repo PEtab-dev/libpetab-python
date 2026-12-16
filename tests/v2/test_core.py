@@ -1574,6 +1574,84 @@ def test_get_output_parameters():
     ) == ["p1", "p3", "p5"]
 
 
+def test_get_aliases():
+    """Identity mappings and empty model IDs are not aliases."""
+    problem = Problem()
+    # `Max` is reserved in PEtab (case-insensitive), since it is the name of
+    #  a math function, so the model entity needs an alias
+    problem.add_mapping("max_", "Max")
+    problem.add_mapping("a", "a", name="annotation")
+    problem.add_mapping("b", None, name="annotation")
+    assert problem._get_aliases() == {"max_": "Max"}
+
+
+def test_get_output_parameters_species_alias():
+    """Aliases of species are no output parameters."""
+    import pysb
+
+    from petab.v2.models.pysb_model import PySBModel
+
+    pysb_model = pysb.Model("m", _export=False)
+    A = pysb.Monomer("A", ["s"], {"s": ["u", "p"]}, _export=False)
+    pysb_model.add_component(A)
+    problem = Problem()
+    problem.model = PySBModel(model=pysb_model, model_id="m")
+    problem.add_mapping("A_u", "A(s='u')")
+    # not a species
+    problem.add_mapping("A_any", "A()")
+    problem += Observable(
+        id="obs1", formula="A_u + A_any", noise_formula="A_u"
+    )
+    assert problem.get_output_parameters() == ["A_any"]
+
+    # `Model` subclasses without entity classification (none of the
+    #  built-in ones): as before
+    def not_implemented(*args, **kwargs):
+        raise NotImplementedError
+
+    problem.model._iter_entities = not_implemented
+    assert problem.get_output_parameters() == ["A_any", "A_u"]
+
+
+def test_get_output_parameters_non_quantity_alias():
+    """Aliases of non-quantities are output parameters."""
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony("function f(x)\n x\nend")
+    # `sign` is reserved in PEtab, since it is the name of a math function,
+    #  so the model entity needs an alias
+    problem.model.sbml_model.getFunctionDefinition("f").setId("sign")
+    problem.add_mapping("sign_", "sign")
+    problem += Observable(id="obs1", formula="sign_", noise_formula="1")
+    assert problem.get_output_parameters() == ["sign_"]
+
+    # `Model` subclasses without entity classification (none of the
+    #  built-in ones): as before, any SBML element
+    def not_implemented(*args, **kwargs):
+        raise NotImplementedError
+
+    problem.model._iter_entities = not_implemented
+    assert problem.get_output_parameters() == []
+
+
+def test_get_output_parameters_identity_mapping():
+    """Identity mappings don't change what a symbol refers to."""
+    import pysb
+
+    from petab.v2.models.pysb_model import PySBModel
+
+    pysb_model = pysb.Model("m", _export=False)
+    pysb_model.add_component(pysb.Compartment("C", _export=False))
+    problem = Problem()
+    problem.model = PySBModel(model=pysb_model, model_id="m")
+    # PySB compartments are not allowed in formulas; an identity mapping
+    #  doesn't make them an alias that is allowed as a quantity
+    problem += Observable(id="obs1", formula="C", noise_formula="1")
+    assert problem.get_output_parameters() == ["C"]
+
+    problem.add_mapping("C", "C", name="compartment C")
+    assert problem.get_output_parameters() == ["C"]
+
+
 def test_mapping_validation():
     """Test that invalid mapping entries raise errors."""
 

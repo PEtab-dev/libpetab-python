@@ -24,6 +24,7 @@ from petab.v2.extensions.sciml_lint import (
     CheckSciMLConditionTable,
     CheckSciMLParameterTable,
 )
+from petab.v2.lint import CheckMappingTable
 from petab.v2.models.sbml_model import SbmlModel
 
 
@@ -744,3 +745,17 @@ def test_validate_reports_sciml_errors():
     problem.extensions.sciml.add_hybridization("net1_output1", "1.0")
     results = problem.validate()
     assert results.has_errors()
+
+
+def test_mapping_table_nn_entities():
+    """References to neural network entities are not undefined model
+    entities."""
+    problem = _get_test_problem()
+    check = CheckMappingTable()
+    assert check.run(problem) is None
+
+    problem.add_mapping("x", "x.x")
+    problem.add_mapping("net2_out", "net2.outputs[0]")
+    assert check.run(problem).message.endswith(
+        ": `x` -> `x.x`, `net2_out` -> `net2.outputs[0]`."
+    )

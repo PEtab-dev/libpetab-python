@@ -43,6 +43,7 @@ from pydantic import (
 )
 from pydantic.fields import FieldInfo
 
+from .._models._entities import EntityCategory
 from .._utils import _generate_path
 from ..v1 import (
     validate_yaml_syntax,
@@ -3110,6 +3111,21 @@ ExperimentPeriod(time=2.0, condition_ids=['condition2a', 'condition2b'])])
             if measurement.experiment_id == experiment.id
         ]
 
+    def _get_aliases(self) -> dict[str, str]:
+        """Get the mapping-table aliases.
+
+        Identity mappings (``petabEntityId == modelEntityId``) are
+        annotations, not aliases.
+
+        :returns: Mapping of PEtab IDs to model entity IDs, without identity
+            mappings and without entries with empty ``modelEntityId``.
+        """
+        return {
+            m.petab_id: m.model_id
+            for m in self.mappings
+            if m.model_id is not None and m.model_id != m.petab_id
+        }
+
     def get_output_parameters(
         self, observable: bool = True, noise: bool = True
     ) -> list[str]:
@@ -3145,36 +3161,60 @@ ExperimentPeriod(time=2.0, condition_ids=['condition2a', 'condition2b'])])
                 if (str_sym := str(sym)) != o.id
             }
 
-        output_parameters = []
+        aliases = self._get_aliases()
+        allowed_via_alias = (
+            _allowed_in_formulas_via_alias(
+                self.model,
+                {aliases[c] for c in candidates if c in aliases},
+            )
+            if self.model
+            else set()
+        )
 
         # filter out symbols that are defined in the model or mapped to
         #  such symbols
+        output_parameters = []
         for candidate in sorted(candidates):
             if candidate == C.TIME_SYMBOL:
                 continue
 
-            if self.model and self.model.symbol_allowed_in_observable_formula(
-                candidate
+            if self.model and (
+                self.model.symbol_allowed_in_observable_formula(candidate)
+                or aliases.get(candidate) in allowed_via_alias
             ):
                 continue
 
-            # does it map to a model entity?
-            for mapping in self.mappings:
-                if (
-                    mapping.petab_id == candidate
-                    and mapping.model_id is not None
-                ) and (
-                    self.model
-                    and self.model.symbol_allowed_in_observable_formula(
-                        mapping.model_id
-                    )
-                ):
-                    break
-            else:
-                # no mapping to a model entity, so it is an output parameter
-                output_parameters.append(candidate)
+            output_parameters.append(candidate)
 
         return output_parameters
+
+
+def _allowed_in_formulas_via_alias(
+    model: Model, model_ids: set[str]
+) -> set[str]:
+    """Get the model entities that may be referenced, via mapping-table
+    aliases, in observable and noise formulas.
+
+    Quantities are allowed, including entities that have no valid PEtab ID,
+    such as PySB species. For models without entity classification,
+    :meth:`Model.symbol_allowed_in_observable_formula` decides.
+
+    :param model: The model.
+    :param model_ids: The model entity IDs to check.
+    :returns: The subset of ``model_ids`` that may be referenced.
+    """
+    try:
+        return {
+            e.id
+            for e in model._iter_entities(model_ids)
+            if e.category != EntityCategory.NON_QUANTITY
+        }
+    except NotImplementedError:
+        return {
+            id_
+            for id_ in model_ids
+            if model.symbol_allowed_in_observable_formula(id_)
+        }
 
 
 class ModelFile(BaseModel):
