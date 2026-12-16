@@ -43,7 +43,7 @@ from pydantic import (
 )
 from pydantic.fields import FieldInfo
 
-from .._utils import _generate_path
+from .._utils import READ_CSV_NA_KWARGS_V2, _generate_path
 from ..v1 import (
     validate_yaml_syntax,
     yaml,
@@ -556,7 +556,11 @@ class BaseTable[T: BaseModel](BaseModel):
         cls, file_path: str | Path, base_path: str | Path | None = None
     ) -> BaseTable[T]:
         """Create table from a TSV file."""
-        df = pd.read_csv(_generate_path(file_path, base_path), sep="\t")
+        df = pd.read_csv(
+            _generate_path(file_path, base_path),
+            sep="\t",
+            **READ_CSV_NA_KWARGS_V2,
+        )
         return cls.from_df(df, rel_path=file_path, base_path=base_path)
 
     def to_tsv(
@@ -1320,7 +1324,19 @@ class Parameter(BaseModel):
         elif not isinstance(v, Sequence):
             v = [v]
 
-        return [float(x) for x in v]
+        v = [float(x) for x in v]
+        if any(np.isnan(x) for x in v):
+            raise ValueError(f"{C.PRIOR_PARAMETERS} must not contain NaN.")
+        return v
+
+    @field_validator("nominal_value")
+    @classmethod
+    def _validate_nominal_value(cls, v: float | str | None):
+        # NaN floats are converted to None before; this catches, e.g.,
+        #  NaN strings
+        if isinstance(v, float) and np.isnan(v):
+            raise ValueError(f"{C.NOMINAL_VALUE} must not be NaN.")
+        return v
 
     @field_validator("estimate", mode="before")
     @classmethod

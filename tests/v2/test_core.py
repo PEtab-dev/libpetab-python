@@ -469,6 +469,16 @@ def test_parameter():
     with pytest.raises(ValidationError, match="finite or inf"):
         p.ub = -np.inf
 
+    # NaN float means "not set", but NaN strings are invalid
+    assert (
+        Parameter(id="k1", lb=0, ub=1, nominal_value=np.nan).nominal_value
+        is None
+    )
+    with pytest.raises(ValidationError, match="nominalValue must not be NaN"):
+        Parameter(id="k1", lb=0, ub=1, nominal_value="NaN")
+    with pytest.raises(ValidationError, match="must not contain NaN"):
+        Parameter(id="k1", lb=0, ub=1, prior_parameters=[0, np.nan])
+
     assert Parameter(
         id="k1", estimate=True, lb=1, ub=2, prior_parameters=[1, 2]
     ).model_dump() == {
@@ -562,6 +572,101 @@ def test_measurement_table_empty_model_id(tmp_path):
     df = pd.read_csv(tsv_file, sep="\t").convert_dtypes()
     table = MeasurementTable.from_df(df)
     assert [m.model_id for m in table.measurements] == ["m1", None]
+
+
+# not a reserved keyword, but missing values for pandas by default
+NA_LIKE_IDS = ["NA", "NULL", "null", "None"]
+
+
+@pytest.mark.parametrize("id_", NA_LIKE_IDS)
+def test_from_tsv_na_like_ids(tmp_path, id_):
+    """Only empty cells are read as missing values."""
+    tsv_file = tmp_path / "table.tsv"
+
+    tsv_file.write_text(
+        f"{PARAMETER_ID}\t{C.ESTIMATE}\t{C.LOWER_BOUND}\t{C.UPPER_BOUND}\t"
+        f"{C.NOMINAL_VALUE}\n"
+        f"{id_}\tfalse\t\t\t6.022e23\n"
+    )
+    table = ParameterTable.from_tsv(tsv_file)
+    assert [p.id for p in table.parameters] == [id_]
+    assert table.parameters[0].lb is None
+
+    tsv_file.write_text(
+        f"{CONDITION_ID}\t{C.TARGET_ID}\t{C.TARGET_VALUE}\n"
+        f"c1\tx\t{id_}\n"
+        f"c1\ty\t2 * {id_}\n"
+    )
+    table = ConditionTable.from_tsv(tsv_file)
+    symbol = sp.Symbol(id_, real=True)
+    changes = table.conditions[0].changes
+    assert changes[0].target_value == symbol
+    assert changes[1].target_value.free_symbols == {symbol}
+
+    tsv_file.write_text(
+        f"{OBSERVABLE_ID}\t{C.EXPERIMENT_ID}\t{C.TIME}\t{C.MEASUREMENT}\t"
+        f"{C.NOISE_PARAMETERS}\n"
+        f"obs1\te1\t0\t1\t{id_}\n"
+    )
+    table = MeasurementTable.from_tsv(tsv_file)
+    assert table.measurements[0].noise_parameters == [
+        sp.Symbol(id_, real=True)
+    ]
+
+    tsv_file.write_text(
+        f"{C.EXPERIMENT_ID}\t{C.TIME}\t{CONDITION_ID}\ne1\t0\t{id_}\n"
+    )
+    table = ExperimentTable.from_tsv(tsv_file)
+    assert table.experiments[0].periods[0].condition_ids == [id_]
+
+
+@pytest.mark.parametrize("nan", ["NaN", "nan"])
+def test_from_tsv_nan_strings(tmp_path, nan):
+    """NaN is not a valid value in any PEtab v2 table cell."""
+    tsv_file = tmp_path / "table.tsv"
+
+    for nominal_value, prior in ((nan, "\t"), ("1", f"normal\t0;{nan}")):
+        tsv_file.write_text(
+            f"{PARAMETER_ID}\t{C.ESTIMATE}\t{C.LOWER_BOUND}\t"
+            f"{C.UPPER_BOUND}\t{C.NOMINAL_VALUE}\t{C.PRIOR_DISTRIBUTION}\t"
+            f"{C.PRIOR_PARAMETERS}\n"
+            f"p1\tfalse\t\t\t{nominal_value}\t{prior}\n"
+        )
+        with pytest.raises(ValidationError, match="must not .*NaN"):
+            ParameterTable.from_tsv(tsv_file)
+
+    tsv_file.write_text(
+        f"{CONDITION_ID}\t{C.TARGET_ID}\t{C.TARGET_VALUE}\nc1\tx\t{nan}\n"
+    )
+    with pytest.raises(ValidationError, match="reserved"):
+        ConditionTable.from_tsv(tsv_file)
+
+    tsv_file.write_text(
+        f"{OBSERVABLE_ID}\t{C.EXPERIMENT_ID}\t{C.TIME}\t{C.MEASUREMENT}\t"
+        f"{C.NOISE_PARAMETERS}\n"
+        f"obs1\te1\t0\t1\t{nan}\n"
+    )
+    with pytest.raises(ValidationError, match="reserved"):
+        MeasurementTable.from_tsv(tsv_file)
+
+
+@pytest.mark.parametrize("id_", NA_LIKE_IDS)
+def test_get_df_na_like_ids(tmp_path, id_):
+    """Only empty cells are read as missing values."""
+    tsv_file = tmp_path / "table.tsv"
+
+    tsv_file.write_text(f"{CONDITION_ID}\t{C.TARGET_ID}\nc1\t{id_}\nc2\t\n")
+    df = petab.get_condition_df(tsv_file)
+    assert df[C.TARGET_ID].iloc[0] == id_
+    assert pd.isna(df[C.TARGET_ID].iloc[1])
+
+    tsv_file.write_text(f"{C.EXPERIMENT_ID}\t{CONDITION_ID}\ne1\t{id_}\n")
+    assert petab.get_experiment_df(tsv_file)[CONDITION_ID].iloc[0] == id_
+
+    tsv_file.write_text(
+        f"{C.PETAB_ENTITY_ID}\t{C.MODEL_ENTITY_ID}\n{id_}\tx\n"
+    )
+    assert petab.get_mapping_df(tsv_file).index[0] == id_
 
 
 def test_condition_table_from_df_order_and_types():

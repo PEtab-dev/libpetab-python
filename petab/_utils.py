@@ -17,6 +17,12 @@ READ_CSV_FLOAT_KWARGS = (
 )
 
 
+#: Keyword arguments for :func:`pandas.read_csv` for PEtab v2 tables:
+#: only empty cells are missing values. pandas' defaults also include, e.g.,
+#: ``NA`` and ``null``, which are valid PEtab IDs.
+READ_CSV_NA_KWARGS_V2 = {"keep_default_na": False, "na_values": [""]}
+
+
 def _generate_path(
     file_path: str | Path | AnyUrl,
     base_path: Path | str | AnyUrl | None = None,
