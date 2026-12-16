@@ -410,9 +410,7 @@ class CheckValidConditionTargets(ValidationTask):
             else set()
         )
         allowed_targets |= set(problem.get_output_parameters())
-        allowed_targets |= {
-            m.petab_id for m in problem.mappings if m.model_id is not None
-        }
+        allowed_targets |= problem._get_aliases().keys()
 
         # condition ID -> targets
         condition_targets = {}
@@ -922,7 +920,7 @@ def _override_value_errors(
             continue
         if (model_id := model_ids.get(id_)) is not None:
             if (info := entities.get(model_id)) is not None and (
-                error := _parameter_table_entry_error(info)
+                error := _parameter_table_entry_error(info, id_)
             ):
                 errors.append(f"{prefix}. {error}")
                 continue
@@ -936,24 +934,35 @@ def _override_value_errors(
     return errors
 
 
-def _describe_entity(info: EntityInfo) -> str:
-    """Short description of an entity for messages."""
-    if info.native_type:
-        return f"`{info.id}` ({info.native_type})"
-    return f"`{info.id}`"
+def _describe_entity(info: EntityInfo, petab_id: str | None = None) -> str:
+    """Short description of an entity for messages.
+
+    :param info: The entity.
+    :param petab_id: The PEtab ID, if it is an alias of the entity.
+    """
+    details = [info.native_type] if info.native_type else []
+    if petab_id is not None and petab_id != info.id:
+        details.insert(0, f"alias of `{info.id}`")
+        id_ = petab_id
+    else:
+        id_ = info.id
+    return f"`{id_}` ({', '.join(details)})" if details else f"`{id_}`"
 
 
-def _condition_target_error(info: EntityInfo) -> str | None:
+def _condition_target_error(
+    info: EntityInfo, petab_id: str | None = None
+) -> str | None:
     """Get the error that makes the entity invalid as a condition target.
 
     Only parameters, species, and compartments are valid, and only if
     they are of constant or differential type.
 
     :param info: The entity.
+    :param petab_id: The PEtab ID, if it is an alias of the entity.
     :returns: The error message, or ``None`` if the entity is a valid
         condition target.
     """
-    what = _describe_entity(info)
+    what = _describe_entity(info, petab_id)
     if info.category not in (
         EntityCategory.PARAMETER,
         EntityCategory.SPECIES,
@@ -971,7 +980,9 @@ def _condition_target_error(info: EntityInfo) -> str | None:
     return None
 
 
-def _parameter_table_entry_error(info: EntityInfo) -> str | None:
+def _parameter_table_entry_error(
+    info: EntityInfo, petab_id: str | None = None
+) -> str | None:
     """Get the error that makes the entity invalid as a parameter-table
     entry.
 
@@ -979,10 +990,14 @@ def _parameter_table_entry_error(info: EntityInfo) -> str | None:
     of constant type that are not the target of an event assignment.
 
     :param info: The entity.
+    :param petab_id: The PEtab ID, if it is an alias of the entity.
     :returns: The error message, or ``None`` if the entity is a valid
         parameter-table entry.
     """
-    what = f"{_describe_entity(info)} cannot be listed in the parameter table"
+    what = (
+        f"{_describe_entity(info, petab_id)} cannot be listed in the "
+        "parameter table"
+    )
     if info.category != EntityCategory.PARAMETER:
         return f"{what}: it is not a model parameter."
     if info.dynamics == EntityDynamics.ALGEBRAIC:
@@ -1003,7 +1018,7 @@ class CheckModelEntityEligibility(ValidationTask):
     Most IDs that :class:`CheckValidConditionTargets` or
     :class:`CheckValidParameterInConditionOrParameterTable` already reject,
     and IDs that are not model entities, are not checked here.
-    Mapping-table aliases are not resolved.
+    Mapping-table aliases are resolved.
     Models that do not support entity classification are skipped.
     """
 
@@ -1014,22 +1029,45 @@ class CheckModelEntityEligibility(ValidationTask):
             for change in cond.changes
         }
         parameters = {p.id for p in problem.parameters}
+        aliases = problem._get_aliases()
+
+        # To avoid duplicate errors, only check IDs that other tasks
+        #  don't reject. This filter can go once those tasks are based on
+        #  the entity classification.
+        #  * `CheckValidConditionTargets` accepts all aliases, so all
+        #    aliased condition targets are checked here.
+        #  * `CheckAllParametersPresentInParameterTable` accepts the aliases
+        #    in `get_valid_parameters_for_parameter_table`. Both only
+        #    support single-model problems, so otherwise, all aliased
+        #    parameter-table entries are checked here.
+        aliased_parameters = parameters & aliases.keys()
+        if len(problem.models) == 1 and aliased_parameters:
+            aliased_parameters &= get_valid_parameters_for_parameter_table(
+                problem
+            )
 
         errors = []
         for model in problem.models:
-            # Only IDs not rejected by other tasks. This filter can go once
-            #  those tasks are based on the entity classification.
-            model_targets = targets & set(
-                model.get_valid_ids_for_condition_table()
-            )
-            model_parameters = parameters & set(
+            valid_targets = set(model.get_valid_ids_for_condition_table())
+            valid_parameters = set(
                 model.get_valid_parameters_for_parameter_table()
             )
+            # PEtab ID -> model entity ID
+            model_targets = {
+                id_: aliases[id_] for id_ in targets & aliases.keys()
+            }
+            model_targets |= {id_: id_ for id_ in targets & valid_targets}
+            model_parameters = {
+                id_: aliases[id_] for id_ in aliased_parameters
+            }
+            model_parameters |= {
+                id_: id_ for id_ in parameters & valid_parameters
+            }
             try:
                 entities = {
                     e.id: e
                     for e in model._iter_entities(
-                        model_targets | model_parameters
+                        {*model_targets.values(), *model_parameters.values()}
                     )
                 }
             except NotImplementedError:
@@ -1039,9 +1077,9 @@ class CheckModelEntityEligibility(ValidationTask):
                 (model_targets, _condition_target_error),
                 (model_parameters, _parameter_table_entry_error),
             ):
-                for id_ in sorted(ids):
-                    if (info := entities.get(id_)) is not None and (
-                        error := get_error(info)
+                for id_, model_id in sorted(ids.items()):
+                    if (info := entities.get(model_id)) is not None and (
+                        error := get_error(info, id_)
                     ):
                         errors.append(error)
 
@@ -1464,6 +1502,17 @@ class CheckMappingTable(ValidationTask):
                 f"Mapping table contains non-unique IDs: {non_unique_ids}."
             )
 
+        if undefined := set(_undefined_model_entity_ids(problem)):
+            mappings = ", ".join(
+                f"`{m.petab_id}` -> `{m.model_id}`"
+                for m in problem.mappings
+                if m.model_id in undefined
+            )
+            return ValidationError(
+                "Mapping table refers to model entities that are not defined "
+                f"in any model: {mappings}."
+            )
+
         return None
 
 
@@ -1520,6 +1569,34 @@ def _get_model_id_resolver(
         return aliases.get(petab_id)
 
     return resolve
+
+
+def _undefined_model_entity_ids(problem: Problem) -> list[str]:
+    """Get the ``modelEntityId``\\ s that are not defined in any model.
+
+    Returns an empty list if there is no model, or if any model does not
+    support entity classification.
+    """
+    if not problem.models:
+        return []
+    mappings = problem.mappings
+    if problem.extensions.sciml is not None:
+        from .extensions.sciml_lint import get_nn_entity_petab_ids
+
+        # references to neural network entities
+        nn_entities = set().union(*get_nn_entity_petab_ids(problem))
+        mappings = [m for m in mappings if m.petab_id not in nn_entities]
+
+    undefined = list(dict.fromkeys(m.model_id for m in mappings if m.model_id))
+    for model in problem.models:
+        if not undefined:
+            break
+        try:
+            defined = {e.id for e in model._iter_entities(undefined)}
+        except NotImplementedError:
+            return []
+        undefined = [id_ for id_ in undefined if id_ not in defined]
+    return undefined
 
 
 def get_valid_parameters_for_parameter_table(
