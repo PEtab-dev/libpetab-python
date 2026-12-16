@@ -1644,23 +1644,12 @@ def get_required_parameters_for_parameter_table(
 
     # Add condition table parametric overrides unless already defined in the
     #  model, directly or via a mapping table alias
-    model_aliases = {
-        m.petab_id
-        for m in problem.mappings
-        if m.model_id
-        and problem.model is not None
-        and (
-            problem.model.has_entity_with_id(m.model_id)
-            or problem.model.is_state_variable(m.model_id)
-        )
-    }
+    resolve_model_id = _get_model_id_resolver(problem)
     parameter_ids.update(
         str(p)
         for ct in problem.condition_tables
         for p in ct.free_symbols
-        if str(p) != TIME_SYMBOL
-        and str(p) not in model_aliases
-        and not problem.model.has_entity_with_id(str(p))
+        if str(p) != TIME_SYMBOL and resolve_model_id(str(p)) is None
     )
 
     # Parameters that are overridden via the condition table are not allowed
