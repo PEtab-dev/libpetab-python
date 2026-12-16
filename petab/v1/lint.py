@@ -477,6 +477,29 @@ def assert_all_parameters_present_in_parameter_df(
     missing = required - actual
     extraneous = actual - allowed
 
+    # Override values must be parameter table IDs, but condition table
+    #  columns must not be in the parameter table
+    if condition_df is not None and measurement_df is not None:
+        override_values = {
+            override
+            for column in (OBSERVABLE_PARAMETERS, NOISE_PARAMETERS)
+            if column in measurement_df
+            for value in measurement_df[column].unique()
+            for override in measurements.split_parameter_replacement_list(
+                value
+            )
+            if isinstance(override, str)
+        }
+        if invalid := sorted(
+            override_values & (set(condition_df.columns) - {CONDITION_NAME})
+        ):
+            raise AssertionError(
+                f"Values of `{OBSERVABLE_PARAMETERS}` and "
+                f"`{NOISE_PARAMETERS}` must be numbers or parameter table "
+                "IDs, but these are condition table columns, which must not "
+                f"be listed in the parameter table: {invalid}"
+            )
+
     if missing:
         raise AssertionError(
             "Missing parameter(s) in the model or the "

@@ -295,6 +295,46 @@ def test_assert_model_parameters_in_condition_or_parameter_table():
     )
 
 
+@pytest.mark.parametrize(
+    "override_column", [OBSERVABLE_PARAMETERS, NOISE_PARAMETERS]
+)
+def test_override_must_not_be_condition_column(override_column):
+    """Override values must not be condition table columns."""
+    from petab.v1.models.sbml_model import SbmlModel
+
+    model = SbmlModel.from_antimony("species A = 1; k = 1; J0: A -> ; k * A")
+    observable_df = pd.DataFrame(
+        data={
+            OBSERVABLE_ID: ["obs_a"],
+            OBSERVABLE_FORMULA: ["observableParameter1_obs_a * A"],
+            NOISE_FORMULA: ["noiseParameter1_obs_a"],
+        }
+    ).set_index(OBSERVABLE_ID)
+    condition_df = pd.DataFrame(
+        data={CONDITION_ID: ["c1"], "k": [2.0]}
+    ).set_index(CONDITION_ID)
+    measurement_df = pd.DataFrame(
+        data={
+            OBSERVABLE_ID: ["obs_a"],
+            SIMULATION_CONDITION_ID: ["c1"],
+            TIME: [1.0],
+            MEASUREMENT: [5.0],
+            OBSERVABLE_PARAMETERS: ["1.0"],
+            NOISE_PARAMETERS: ["1.0"],
+        }
+    )
+    parameter_df = pd.DataFrame(
+        data={PARAMETER_ID: [], ESTIMATE: []}
+    ).set_index(PARAMETER_ID)
+    args = (parameter_df, model, observable_df, measurement_df, condition_df)
+
+    lint.assert_all_parameters_present_in_parameter_df(*args)
+
+    measurement_df[override_column] = "k"
+    with pytest.raises(AssertionError, match=r"condition table columns.*k"):
+        lint.assert_all_parameters_present_in_parameter_df(*args)
+
+
 def test_assert_noise_distributions_valid():
     observable_df = pd.DataFrame(
         data={
