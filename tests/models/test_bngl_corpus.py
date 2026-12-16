@@ -28,7 +28,11 @@ from pathlib import Path
 
 import pytest
 
-from petab.v2.models.bngl_model import parse_bngl
+from petab.v2.models.bngl_model import BnglModel, _locate_bng2, parse_bngl
+
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:`parse_bngl` is deprecated:DeprecationWarning"
+)
 
 _CORPUS = Path(__file__).parent / "bngl_corpus"
 _GOLDEN = _CORPUS / "golden.json"
@@ -99,6 +103,27 @@ def test_reader_matches_bng2_golden(model):
         f"{model.name}: reader disagrees with the BNG2.pl golden -- "
         f"regenerate with `python {__file__}` if the change is intended"
     )
+
+
+@pytest.mark.skipif(_locate_bng2() is None, reason="BNG2.pl not available")
+@pytest.mark.parametrize(
+    "model",
+    _MODELS
+    or [pytest.param(None, marks=pytest.mark.skip(reason=_NO_CORPUS_REASON))],
+    ids=lambda p: p.stem if p else "no-corpus",
+)
+def test_bngl_model_matches_bng2_golden(model):
+    # The corpus models contain actions, which must not be run.
+    expected = json.loads(_GOLDEN.read_text())[model.name]
+    bng = BnglModel.from_file(model, model_id="m")._bng
+    assert sorted(bng.parameters) + sorted(bng.functions) == sorted(
+        expected["parameters"]
+    ) + sorted(expected["functions"])
+    assert sorted(bng.observables) == expected["observables"]
+    assert sorted(bng.compartments) == expected["compartments"]
+    # BNG infers molecule types if there is no molecule types block
+    assert set(expected["molecule_types"]) <= bng.molecule_types
+    assert seed_composition(bng.species) == expected["seed_composition"]
 
 
 # --------------------------------------------------------------------------
