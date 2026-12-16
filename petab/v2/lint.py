@@ -841,10 +841,21 @@ class CheckAllParametersPresentInParameterTable(ValidationTask):
             }
 
         if missing:
-            return ValidationError(
-                "Missing parameter(s) in the model or the "
-                "parameters table: " + str(missing)
+            override_values = _get_override_values(problem)
+            messages = _override_value_errors(
+                problem,
+                {
+                    id_: columns
+                    for id_, columns in override_values.items()
+                    if id_ in missing
+                },
             )
+            if other := missing - override_values.keys():
+                messages.append(
+                    "Missing parameter(s) in the model or the "
+                    "parameters table: " + str(other)
+                )
+            return ValidationError("\n".join(messages))
 
         if extraneous:
             return ValidationError(
@@ -853,6 +864,75 @@ class CheckAllParametersPresentInParameterTable(ValidationTask):
             )
 
         return None
+
+
+def _override_value_errors(
+    problem: Problem, override_values: dict[str, set[str]]
+) -> list[str]:
+    """Get the errors for measurement-table override values that are not in
+    the parameter table.
+
+    :param override_values: The override values, mapped to the
+        measurement-table columns they occur in.
+    """
+    other_ids = {
+        **dict.fromkeys(get_placeholders(problem), "a placeholder"),
+        **{e.id: "an experiment ID" for e in problem.experiments},
+        **{c.id: "a condition ID" for c in problem.conditions},
+        **{o.id: "an observable ID" for o in problem.observables},
+        **{
+            change.target_id: "a condition target and cannot be listed in "
+            "the parameter table"
+            for cond in problem.conditions
+            for change in cond.changes
+        },
+    }
+    resolve_model_id = _get_model_id_resolver(problem)
+    model_parameter_ids = set(
+        problem.model.get_valid_parameters_for_parameter_table()
+    )
+
+    model_ids = {
+        id_: model_id
+        for id_ in override_values
+        if (
+            model_id := id_
+            if id_ in model_parameter_ids
+            else resolve_model_id(id_)
+        )
+        is not None
+    }
+    try:
+        entities = {
+            e.id: e for e in problem.model._iter_entities(model_ids.values())
+        }
+    except NotImplementedError:
+        entities = {}
+
+    errors = []
+    for id_, columns in sorted(override_values.items()):
+        where = " and ".join(f"`{c}`" for c in sorted(columns))
+        prefix = (
+            f"`{id_}` is used in {where}, whose values must be numbers or "
+            "parameter table IDs"
+        )
+        if id_ in other_ids:
+            errors.append(f"{prefix}, but it is {other_ids[id_]}.")
+            continue
+        if (model_id := model_ids.get(id_)) is not None:
+            if (info := entities.get(model_id)) is not None and (
+                error := _parameter_table_entry_error(info)
+            ):
+                errors.append(f"{prefix}. {error}")
+                continue
+            if model_id not in model_parameter_ids:
+                errors.append(
+                    f"{prefix}, but it is a model entity that cannot be "
+                    "listed in the parameter table."
+                )
+                continue
+        errors.append(f"{prefix}, but it is missing from the parameter table.")
+    return errors
 
 
 def _describe_entity(info: EntityInfo) -> str:
@@ -1386,6 +1466,55 @@ class CheckMappingTable(ValidationTask):
         return None
 
 
+def _get_override_values(problem: Problem) -> dict[str, set[str]]:
+    """Get the parameter IDs used in ``observableParameters`` and
+    ``noiseParameters`` of the measurement table.
+
+    :returns: Mapping of each ID to the names of the columns it occurs in.
+    """
+    values = defaultdict(set)
+    for m in problem.measurements:
+        for column, overrides in (
+            (OBSERVABLE_PARAMETERS, m.observable_parameters),
+            (NOISE_PARAMETERS, m.noise_parameters),
+        ):
+            for p in overrides:
+                if isinstance(p, sp.Symbol):
+                    values[str(p)].add(column)
+    return values
+
+
+def _get_model_id_resolver(
+    problem: Problem,
+) -> typing.Callable[[str], str | None]:
+    """Get a function that maps a PEtab ID to the ID of the model entity it
+    refers to.
+
+    The function returns the ID itself if it is a model entity, the target
+    of its mapping-table alias if that is a model entity, and ``None``
+    otherwise.
+    """
+    model = problem.model
+    is_model_entity = model._get_model_entity_checker()
+    aliases = {
+        m.petab_id: m.model_id
+        for m in problem.mappings
+        if m.model_id
+        and (
+            is_model_entity(m.model_id)
+            # e.g., PySB species patterns
+            or model.is_state_variable(m.model_id)
+        )
+    }
+
+    def resolve(petab_id: str) -> str | None:
+        if is_model_entity(petab_id):
+            return petab_id
+        return aliases.get(petab_id)
+
+    return resolve
+
+
 def get_valid_parameters_for_parameter_table(
     problem: Problem,
 ) -> set[str]:
@@ -1440,17 +1569,21 @@ def get_valid_parameters_for_parameter_table(
         if p not in invalid:
             parameter_ids[p] = None
 
-    # Append parameters from measurement table, unless they occur as condition
-    # table columns
-    def append_overrides(overrides):
-        for p in overrides:
-            if isinstance(p, sp.Symbol) and (str_p := str(p)) not in invalid:
-                parameter_ids[str_p] = None
-
-    for measurement in problem.measurements:
-        # we trust that the number of overrides matches
-        append_overrides(measurement.observable_parameters)
-        append_overrides(measurement.noise_parameters)
+    # Append parameters from measurement table, unless they are condition
+    #  targets or model entities that must not be in the parameter table
+    model_parameter_ids = set(
+        problem.model.get_valid_parameters_for_parameter_table()
+    )
+    resolve_model_id = _get_model_id_resolver(problem)
+    for override_id in _get_override_values(problem):
+        if override_id in invalid:
+            continue
+        if override_id not in model_parameter_ids and (
+            (model_id := resolve_model_id(override_id)) is not None
+            and model_id not in model_parameter_ids
+        ):
+            continue
+        parameter_ids[override_id] = None
 
     # Append parameter overrides from condition table
     for ct in problem.condition_tables:
@@ -1482,16 +1615,6 @@ def get_required_parameters_for_parameter_table(
         for cond in problem.conditions
         for change in cond.changes
     }
-
-    def append_overrides(overrides):
-        parameter_ids.update(
-            str(p) for p in overrides if isinstance(p, sp.Symbol)
-        )
-
-    for m in problem.measurements:
-        # we trust that the number of overrides matches
-        append_overrides(m.observable_parameters)
-        append_overrides(m.noise_parameters)
 
     # Add output parameters except for placeholders
     for formula_type, placeholder_sources in (
@@ -1542,6 +1665,12 @@ def get_required_parameters_for_parameter_table(
 
     # Parameters that are overridden via the condition table are not allowed
     parameter_ids -= condition_targets
+
+    # Override values must be in the parameter table, also if they are
+    #  condition targets or model entities other than parameters. Such values
+    #  make the problem invalid; CheckAllParametersPresentInParameterTable
+    #  reports them.
+    parameter_ids |= _get_override_values(problem).keys()
 
     if problem.extensions.sciml is not None:
         from .extensions.sciml_lint import get_nn_entity_petab_ids
