@@ -7,6 +7,14 @@ from pydantic import AnyUrl, TypeAdapter
 
 PathOrUrlAdapter = TypeAdapter(AnyUrl | Path)
 
+#: Keyword arguments for :func:`pandas.read_csv` for PEtab v1 tables:
+#: only empty cells and ``NaN`` / ``nan`` are missing values. pandas'
+#: defaults also include, e.g., ``NA`` and ``null``, which are valid IDs.
+READ_CSV_NA_KWARGS_V1 = {
+    "keep_default_na": False,
+    "na_values": ["", "NaN", "nan"],
+}
+
 #: Extra keyword arguments for :func:`pandas.read_csv` to ensure lossless
 #: float parsing. ``float_precision`` is deprecated in pandas>=3.1,
 #: where round-trip parsing is the default.

@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .._utils import READ_CSV_FLOAT_KWARGS
+from .._utils import READ_CSV_FLOAT_KWARGS, READ_CSV_NA_KWARGS_V1
 from . import core, lint, observables
 from .C import *
 
@@ -43,7 +43,10 @@ def get_measurement_df(
 
     if isinstance(measurement_file, str | Path):
         measurement_file = pd.read_csv(
-            measurement_file, sep="\t", **READ_CSV_FLOAT_KWARGS
+            measurement_file,
+            sep="\t",
+            **READ_CSV_FLOAT_KWARGS,
+            **READ_CSV_NA_KWARGS_V1,
         )
 
     lint.assert_no_leading_trailing_whitespace(

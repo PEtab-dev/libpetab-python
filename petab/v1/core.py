@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 from pandas.api.types import is_string_dtype
 
-from .._utils import READ_CSV_FLOAT_KWARGS
+from .._utils import READ_CSV_FLOAT_KWARGS, READ_CSV_NA_KWARGS_V1
 from . import yaml
 from .C import *
 
@@ -53,7 +53,11 @@ def get_simulation_df(simulation_file: str | Path) -> pd.DataFrame:
         Simulation DataFrame
     """
     return pd.read_csv(
-        simulation_file, sep="\t", index_col=None, **READ_CSV_FLOAT_KWARGS
+        simulation_file,
+        sep="\t",
+        index_col=None,
+        **READ_CSV_FLOAT_KWARGS,
+        **READ_CSV_NA_KWARGS_V1,
     )
 
 
@@ -96,6 +100,7 @@ def get_visualization_df(
             index_col=None,
             converters=types,
             **READ_CSV_FLOAT_KWARGS,
+            **READ_CSV_NA_KWARGS_V1,
         )
     except pd.errors.EmptyDataError:
         warn(

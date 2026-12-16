@@ -1048,3 +1048,85 @@ def test_get_required_parameters_for_parameter_table(petab_problem):
         "observableParameter1_obs1"
         not in required_parameters_for_parameter_table
     )
+
+
+@pytest.mark.parametrize("id_", ["NA", "NULL", "null", "None"])
+def test_problem_from_files_na_like_ids(tmp_path, caplog, id_):
+    """Only empty cells and NaN are read as missing values."""
+    model = SbmlModel.from_antimony("species S = 1; k = 1; S' = -k * S")
+    model.to_file(tmp_path / "model.xml")
+    (tmp_path / "conditions.tsv").write_text(
+        f"{CONDITION_ID}\tk\tS\nc1\t{id_}\tNaN\nc2\t2\t\n"
+    )
+    (tmp_path / "parameters.tsv").write_text(
+        f"{PARAMETER_ID}\t{PARAMETER_SCALE}\t{LOWER_BOUND}\t{UPPER_BOUND}\t"
+        f"{NOMINAL_VALUE}\t{ESTIMATE}\n"
+        f"{id_}\t{LIN}\t0\t10\t1\t1\n"
+    )
+    (tmp_path / "observables.tsv").write_text(
+        f"{OBSERVABLE_ID}\t{OBSERVABLE_FORMULA}\t{NOISE_FORMULA}\n"
+        "obs1\tS\tnoiseParameter1_obs1\n"
+    )
+    (tmp_path / "measurements.tsv").write_text(
+        f"{OBSERVABLE_ID}\t{SIMULATION_CONDITION_ID}\t{TIME}\t{MEASUREMENT}\t"
+        f"{NOISE_PARAMETERS}\n"
+        f"obs1\tc1\t1\t0.5\t{id_}\n"
+        "obs1\tc2\t1\t0.3\t1\n"
+    )
+    (tmp_path / "problem.yaml").write_text(
+        "format_version: 1\n"
+        "parameter_file: parameters.tsv\n"
+        "problems:\n"
+        "- sbml_files: [model.xml]\n"
+        "  condition_files: [conditions.tsv]\n"
+        "  measurement_files: [measurements.tsv]\n"
+        "  observable_files: [observables.tsv]\n"
+    )
+    problem = Problem.from_yaml(tmp_path / "problem.yaml")
+
+    assert problem.parameter_df.index.tolist() == [id_]
+    assert problem.condition_df["k"].tolist() == [id_, "2"]
+    assert problem.condition_df["S"].isna().all()
+    assert problem.measurement_df[NOISE_PARAMETERS].tolist() == [id_, "1"]
+    assert not petab.lint_problem(problem)
+
+    # an undefined `NA` is reported, not ignored
+    problem.parameter_df = problem.parameter_df.rename(index={id_: "p"})
+    caplog.clear()
+    assert petab.lint_problem(problem)
+    assert f"parameters table: {{'{id_}'}}" in caplog.text
+
+    # other tables
+    (tmp_path / "observables.tsv").write_text(
+        f"{OBSERVABLE_ID}\t{OBSERVABLE_FORMULA}\t{NOISE_FORMULA}\n"
+        f"{id_}\tS\t{id_}\n"
+    )
+    df = petab.get_observable_df(tmp_path / "observables.tsv")
+    assert df.index.tolist() == [id_]
+    assert df[NOISE_FORMULA].tolist() == [id_]
+
+    (tmp_path / "simulations.tsv").write_text(
+        f"{OBSERVABLE_ID}\t{SIMULATION_CONDITION_ID}\t{TIME}\t{SIMULATION}\t"
+        f"{OBSERVABLE_PARAMETERS}\n"
+        f"obs1\tc1\t1\t0.5\t{id_}\n"
+    )
+    df = petab.get_simulation_df(tmp_path / "simulations.tsv")
+    assert df[OBSERVABLE_PARAMETERS].tolist() == [id_]
+
+    (tmp_path / "visualization.tsv").write_text(
+        f"{PLOT_ID}\t{LEGEND_ENTRY}\nplot1\t{id_}\n"
+    )
+    df = petab.get_visualization_df(tmp_path / "visualization.tsv")
+    assert df[LEGEND_ENTRY].tolist() == [id_]
+
+
+def test_get_measurement_df_nan(tmp_path):
+    """NaN and nan are missing values."""
+    file = tmp_path / "measurements.tsv"
+    file.write_text(
+        f"{OBSERVABLE_ID}\t{SIMULATION_CONDITION_ID}\t{TIME}\t{MEASUREMENT}\n"
+        "obs1\tc1\t1\tNaN\nobs1\tc1\t2\tnan\nobs1\tc1\t3\t\n"
+    )
+    df = petab.get_measurement_df(file)
+    assert df[MEASUREMENT].dtype == float
+    assert df[MEASUREMENT].isna().all()
