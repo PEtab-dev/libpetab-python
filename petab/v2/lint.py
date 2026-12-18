@@ -16,6 +16,7 @@ import pandas as pd
 import sympy as sp
 
 from .._models._entities import EntityCategory, EntityDynamics, EntityInfo
+from .._models.model import Model
 from ..v2.C import *
 from .core import PriorDistribution, Problem
 
@@ -256,11 +257,42 @@ class CheckModel(ValidationTask):
         if problem.model is None:
             return ValidationError("Model is missing.")
 
+        if issue := _check_model_readable(problem.model):
+            return issue
+
         if not problem.model.is_valid():
             # TODO get actual model validation messages
             return ValidationError("Model is invalid.")
 
         return None
+
+
+def _check_model_readable(model: Model) -> ValidationIssue | None:
+    """Check whether the model can be read.
+
+    Most validation tasks need to read the model, so an unreadable model is
+    a critical issue.
+    """
+    if (error := model._get_read_error()) is None:
+        return None
+    return ValidationIssue(
+        ValidationIssueSeverity.CRITICAL,
+        f"Model `{model.model_id}`: {error}",
+        task=CheckModel.__name__,
+    )
+
+
+class _CheckModelReadable(ValidationTask):
+    """Check whether a specific model of the problem can be read."""
+
+    def __init__(self, model: Model):
+        self.model = model
+
+    def __str__(self):
+        return f"CheckModel (model `{self.model.model_id}`)"
+
+    def run(self, problem: Problem) -> ValidationIssue | None:
+        return _check_model_readable(self.model)
 
 
 class CheckMeasuredObservablesDefined(ValidationTask):
