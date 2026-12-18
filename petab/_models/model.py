@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import abc
+import logging
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -133,6 +134,19 @@ class Model(abc.ABC):
             this model
         """
         ...
+
+    def _get_validation_issues(self) -> list[tuple[int, str]]:
+        """Validate this model.
+
+        Like :meth:`is_valid`, but with the messages.
+
+        :returns: The issues as (logging level, message) tuples.
+            The model is valid if there is no issue with level
+            :data:`logging.ERROR` or higher.
+        """
+        return (
+            [] if self.is_valid() else [(logging.ERROR, "Model is invalid.")]
+        )
 
     @abc.abstractmethod
     def is_state_variable(self, id_: str) -> bool:

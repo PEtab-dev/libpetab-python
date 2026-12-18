@@ -1,5 +1,6 @@
 """Test related to ``petab.v2.lint``."""
 
+import logging
 from copy import deepcopy
 
 import pysb
@@ -18,6 +19,55 @@ from petab.v2.lint import (
 )
 from petab.v2.models.pysb_model import PySBModel
 from petab.v2.models.sbml_model import SbmlModel
+
+
+def test_check_model_sbml_errors():
+    """libSBML's error messages are reported by ``CheckModel``."""
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony("x := k1 * k2; k1 = 1; k2 = 2")
+    assert CheckModel().run(problem) is None
+
+    for k in ("k1", "k2"):
+        problem.model.sbml_model.removeParameter(k)
+    issue = CheckModel().run(problem)
+    assert issue.level == ValidationIssueSeverity.ERROR
+    assert issue.task == "CheckModel"
+    # one message per error, each starting on a new line
+    assert issue.message == "\n".join(
+        message for _, message in problem.model._get_validation_issues()
+    )
+    messages = issue.message.split("\nlibSBML Error")
+    assert len(messages) == 2, messages
+    assert messages[0].startswith("libSBML Error (MathML consistency)")
+    assert "'k1'" in messages[0]
+    assert "'k2'" in messages[1]
+
+
+def test_check_model_sbml_warnings(caplog):
+    """libSBML's warnings are logged, but not reported by ``CheckModel``."""
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony("x := k1; k1 = 1")
+    problem.model.sbml_model.getParameter("k1").unsetValue()
+    with caplog.at_level(logging.WARNING):
+        assert CheckModel().run(problem) is None
+    assert len(caplog.records) == 1, caplog.records
+    assert caplog.records[0].levelno == logging.WARNING
+    assert caplog.records[0].getMessage().startswith("libSBML Warning (")
+    assert "'k1'" in caplog.records[0].getMessage()
+    # warnings don't make the model invalid
+    assert problem.model.is_valid() is True
+
+
+def test_check_model_invalid_without_messages(monkeypatch):
+    """``CheckModel`` reports invalid models without error messages."""
+    problem = Problem()
+    problem.model = PySBModel(pysb.Model(name="m", base=None), "m")
+    assert CheckModel().run(problem) is None
+
+    monkeypatch.setattr(problem.model, "is_valid", lambda: False)
+    issue = CheckModel().run(problem)
+    assert issue.level == ValidationIssueSeverity.ERROR
+    assert issue.message == "Model is invalid."
 
 
 def test_check_experiments():
