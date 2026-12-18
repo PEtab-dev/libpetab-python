@@ -7,6 +7,7 @@ import logging
 import os
 import tempfile
 import traceback
+import warnings
 from abc import abstractmethod
 from collections.abc import Callable, Collection, Sequence
 from enum import StrEnum
@@ -1149,6 +1150,30 @@ def _merge_extras(
             f"field(s) {sorted(clashes)} clash with standard columns."
         )
     return extras
+
+
+def _warn_dropped_period_extras(
+    experiment: Experiment,
+    kept: list[ExperimentPeriod],
+    reason: str,
+    stacklevel: int,
+) -> None:
+    """Warn if periods with extra fields are not in ``kept``.
+
+    ``stacklevel`` refers to the caller of this function.
+    """
+    kept_ids = {id(p) for p in kept}
+    if dropped := [
+        p.time
+        for p in experiment.periods
+        if id(p) not in kept_ids
+        and any(not _is_missing(v) for v in (p.model_extra or {}).values())
+    ]:
+        warnings.warn(
+            f"Experiment `{experiment.id}`: the periods starting at "
+            f"{dropped} are removed ({reason}). Their extra fields are lost.",
+            stacklevel=stacklevel + 1,
+        )
 
 
 def _same_value(a: Any, b: Any) -> bool:

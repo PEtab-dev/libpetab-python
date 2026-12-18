@@ -1,5 +1,6 @@
 import subprocess
 import tempfile
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -276,6 +277,22 @@ def test_experiment_add_periods():
     assert exp3.label == "a"
     exp3.label = "b"
     assert exp.label == "a"
+
+
+def test_warn_dropped_period_extras():
+    """Dropping periods with non-missing extra fields is warned about."""
+    from petab.v2.core import _warn_dropped_period_extras
+
+    p0 = ExperimentPeriod(time=0, label="a")
+    p1 = ExperimentPeriod(time=1, label=np.nan)
+    p2 = ExperimentPeriod(time=2)
+    p3 = ExperimentPeriod(time=3, label="")
+    exp = Experiment(id="e1", periods=[p0, p1, p2, p3])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _warn_dropped_period_extras(exp, [p0], "reason", stacklevel=1)
+    with pytest.warns(UserWarning, match=r"at \[0.0\] are removed \(why\)"):
+        _warn_dropped_period_extras(exp, [p1], "why", stacklevel=1)
 
 
 def test_condition_add_changes():

@@ -1,3 +1,4 @@
+import warnings
 from math import inf
 
 import pandas as pd
@@ -770,3 +771,35 @@ def test_added_parameters_are_sorted():
     ]
     for ids in (p_ids, q_ids):
         assert [p for p in added_ids if p in ids] == sorted(ids)
+
+
+def test_experiments_to_events_converter_warns_about_extras():
+    """Extra fields of periods that are encoded as events are lost."""
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony("species X = 0; X' = 1")
+    problem.add_condition("c1", X=1)
+    problem.add_condition("c2", X=2)
+    problem += Experiment(
+        id="e1",
+        periods=[
+            ExperimentPeriod(time=0, condition_ids=["c1"], label="a"),
+            ExperimentPeriod(
+                time=10, condition_ids=["c2"], label=float("nan")
+            ),
+        ],
+        group="g1",
+    )
+    # no warning for missing values
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        converted = ExperimentsToSbmlConverter(problem).convert()
+    # the first period and the experiment keep their extra fields
+    assert converted.experiments[0].periods[-1].label == "a"
+    assert converted.experiments[0].group == "g1"
+
+    problem.experiments[0].periods[1].label = "b"
+    with pytest.warns(
+        UserWarning, match=r"`e1`: the periods starting at \[10.0\]"
+    ) as record:
+        ExperimentsToSbmlConverter(problem).convert()
+    assert record[0].filename == __file__

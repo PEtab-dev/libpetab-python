@@ -15,6 +15,7 @@ from .core import (
     Experiment,
     ExperimentPeriod,
     Problem,
+    _warn_dropped_period_extras,
 )
 from .math import petab_symbol
 from .models._sbml_utils import add_sbml_parameter
@@ -153,11 +154,18 @@ def assignments_to_experiments(problem: Problem) -> Problem:
 
     for experiment in experiments:
         experiment.sort_periods()
-        experiment.periods = [
+        kept_periods = [
             p
             for p in experiment.periods
             if p.condition_ids or id(p) not in droppable
         ]
+        _warn_dropped_period_extras(
+            experiment,
+            kept_periods,
+            "all their conditions were converted",
+            stacklevel=2,
+        )
+        experiment.periods = kept_periods
 
     if default_experiment and any(
         p.condition_ids for p in default_experiment.periods
