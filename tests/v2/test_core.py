@@ -1,5 +1,6 @@
 import subprocess
 import tempfile
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -270,6 +271,48 @@ def test_experiment_add_periods():
     assert exp2.periods == [p1, p2, p3]
     assert exp.periods == [p1, p2]
 
+    # extra fields are kept, but not shared
+    exp.label = "a"
+    exp3 = exp + p3
+    assert exp3.label == "a"
+    exp3.label = "b"
+    assert exp.label == "a"
+
+
+def test_warn_dropped_period_extras():
+    """Dropping periods with non-missing extra fields is warned about."""
+    from petab.v2.core import _warn_dropped_period_extras
+
+    p0 = ExperimentPeriod(time=0, label="a")
+    p1 = ExperimentPeriod(time=1, label=np.nan)
+    p2 = ExperimentPeriod(time=2)
+    p3 = ExperimentPeriod(time=3, label="")
+    exp = Experiment(id="e1", periods=[p0, p1, p2, p3])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _warn_dropped_period_extras(exp, [p0], "reason", stacklevel=1)
+    with pytest.warns(UserWarning, match=r"at \[0.0\] are removed \(why\)"):
+        _warn_dropped_period_extras(exp, [p1], "why", stacklevel=1)
+
+
+def test_condition_add_changes():
+    """Test operators for Condition"""
+    c1 = Change(target_id="k1", target_value=1)
+    c2 = Change(target_id="k2", target_value=2)
+    cond = Condition(id="c1", changes=[c1], label="a")
+
+    cond2 = cond + c2
+    assert cond2.changes == [c1, c2]
+    assert cond.changes == [c1]
+    # extra fields are kept, but not shared
+    assert cond2.label == "a"
+    cond2.label = "b"
+    assert cond.label == "a"
+
+    cond += c2
+    assert cond.changes == [c1, c2]
+    assert cond.label == "a"
+
 
 def test_condition_table_add_changes():
     condition_table = ConditionTable()
@@ -538,6 +581,156 @@ def test_experiment():
     assert e.has_preequilibration is False
 
 
+def test_experiment_table_extra_columns(tmp_path):
+    """Extra columns of the experiment table are kept."""
+    df = pd.DataFrame(
+        {
+            C.EXPERIMENT_ID: ["e2", "e2", "e2", "e2", "e1"],
+            C.TIME: [0.0, 10.0, 10.0, 20.0, -np.inf],
+            C.CONDITION_ID: ["c1", "c2", "c3", np.nan, "c1"],
+            "label": ["a", "b", "b", "c", np.nan],
+            "weight": [1, 2, 2, 3, 4],
+        }
+    )
+    table = ExperimentTable.from_df(df)
+
+    # order of first occurrence
+    assert [e.id for e in table.experiments] == ["e2", "e1"]
+    e2, e1 = table.experiments
+    assert [p.condition_ids for p in e2.periods] == [
+        ["c1"],
+        ["c2", "c3"],
+        [],
+    ]
+    assert [p.model_extra for p in e2.periods] == [
+        {"label": "a", "weight": 1},
+        {"label": "b", "weight": 2},
+        {"label": "c", "weight": 3},
+    ]
+    # empty values are not stored
+    assert e1.periods[0].model_extra == {"weight": 4}
+    assert e1.model_extra == {}
+
+    out_df = table.to_df()
+    assert list(out_df.columns) == [*df.columns]
+    assert out_df["label"].tolist()[:4] == ["a", "b", "b", "c"]
+    assert pd.isna(out_df["label"].iloc[4])
+    assert out_df["weight"].tolist() == [1, 2, 2, 3, 4]
+    assert out_df[C.CONDITION_ID].tolist() == ["c1", "c2", "c3", "", "c1"]
+    assert ExperimentTable.from_df(out_df) == table
+
+    table.to_tsv(tmp_path / "experiments.tsv")
+    loaded = ExperimentTable.from_tsv(tmp_path / "experiments.tsv")
+    assert loaded.experiments == table.experiments
+
+    # empty values are missing values
+    df_nan = pd.DataFrame(
+        {
+            C.EXPERIMENT_ID: ["e1", "e1", "e1", "e1"],
+            C.TIME: [0.0, 0.0, 0.0, 5.0],
+            C.CONDITION_ID: ["c1", "c2", np.nan, "c3"],
+            "label": pd.Series([np.nan] * 4, dtype=object),
+        }
+    )
+    table_nan = ExperimentTable.from_df(df_nan)
+    assert [p.model_extra for p in table_nan.experiments[0].periods] == [
+        {},
+        {},
+    ]
+    assert "label" not in table_nan.to_df().columns
+    # a value given in only some rows of a period applies to the period
+    df_nan.loc[1, "label"] = "a"
+    table_nan = ExperimentTable.from_df(df_nan)
+    assert table_nan.experiments[0].periods[0].label == "a"
+    assert table_nan.to_df()["label"].tolist()[:2] == ["a", "a"]
+    assert pd.isna(table_nan.to_df()["label"].iloc[2])
+    # empty strings are missing values, too
+    df_nan.loc[0, "label"] = ""
+    assert (
+        ExperimentTable.from_df(df_nan).experiments[0].periods[0].label == "a"
+    )
+    df_nan.loc[0, "label"] = np.nan
+    # ... but different non-empty values are an error
+    df_nan.loc[2, "label"] = "b"
+    with pytest.raises(TableError, match="'label' has different values"):
+        ExperimentTable.from_df(df_nan)
+    # a value missing for a period does not conflict with a value of the
+    #  experiment
+    df_nan.loc[[1, 2], "label"] = np.nan
+    df_nan.loc[0, "label"] = "a"
+    table_nan = ExperimentTable.from_df(df_nan)
+    table_nan.experiments[0].label = "a"
+    assert table_nan.to_df()["label"].tolist() == ["a"] * 3
+
+    # extra values must be the same within a period
+    df.loc[2, "weight"] = 5
+    with pytest.raises(
+        TableError, match=r"'e2', time 10.0: extra column 'weight'"
+    ):
+        ExperimentTable.from_df(df)
+
+    # a column named like the `condition_ids` field is rejected
+    with pytest.raises(TableError, match="must not contain a column named"):
+        ExperimentTable.from_df(
+            df.drop(columns="weight").assign(condition_ids="c9")
+        )
+
+    # column names must be strings
+    df_int_col = df.drop(columns="weight")
+    df_int_col[0] = 1
+    with pytest.raises(TableError, match=r"must be strings: \[0\]"):
+        ExperimentTable.from_df(df_int_col)
+
+
+def test_experiment_table_extra_fields_to_df():
+    """Extra fields of experiments and periods are written."""
+    table = ExperimentTable(
+        [
+            Experiment(
+                id="e1",
+                periods=[
+                    ExperimentPeriod(time=0, condition_ids=["c1", "c2"]),
+                    ExperimentPeriod(time=5, label="b"),
+                ],
+                group="g1",
+            ),
+        ]
+    )
+    df = table.to_df()
+    assert list(df.columns) == [
+        *C.EXPERIMENT_DF_REQUIRED_COLS,
+        "group",
+        "label",
+    ]
+    assert df[C.CONDITION_ID].tolist() == ["c1", "c2", ""]
+    assert df["group"].tolist() == ["g1", "g1", "g1"]
+    assert df["label"].isna().tolist() == [True, True, False]
+    assert df["label"].iloc[2] == "b"
+
+    # same value on the experiment and the period is fine
+    table.experiments[0].periods[1].group = "g1"
+    assert table.to_df()["group"].tolist() == ["g1", "g1", "g1"]
+
+    # conflicting values are an error
+    table.experiments[0].periods[1].group = "g2"
+    with pytest.raises(ValueError, match="'group' has different values"):
+        table.to_df()
+    # NaN and "" are missing values
+    for missing in (np.nan, ""):
+        table.experiments[0].periods[1].group = missing
+        assert table.to_df()["group"].tolist() == ["g1", "g1", "g1"]
+    del table.experiments[0].periods[1].group
+
+    # extras must not overwrite standard columns
+    table.experiments[0].periods[0].conditionId = "c9"
+    with pytest.raises(ValueError, match="clash with standard columns"):
+        table.to_df()
+    del table.experiments[0].periods[0].conditionId
+    table.experiments[0].condition_ids = ["c9"]
+    with pytest.raises(ValueError, match="clash with standard columns"):
+        table.to_df()
+
+
 def test_condition_table_from_df_condition_id():
     """The condition ID is not stored on the individual changes."""
     conditions = ConditionTable(
@@ -555,6 +748,21 @@ def test_condition_table_from_df_condition_id():
     # renaming a condition is reflected in the output
     loaded.conditions[0].id = "c2"
     assert loaded.to_df()[CONDITION_ID].tolist() == ["c2"]
+
+
+@pytest.mark.parametrize(
+    "missing", [np.nan, np.float32("nan"), "", None, pd.NA, pd.NaT]
+)
+def test_missing_values_to_none(missing):
+    """Missing values of optional fields are converted to None."""
+    m = Measurement(
+        model_id=missing,
+        observable_id="obs1",
+        experiment_id="e1",
+        time=1,
+        measurement=1,
+    )
+    assert m.model_id is None
 
 
 def test_measurement_table_empty_model_id(tmp_path):

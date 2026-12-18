@@ -24,6 +24,7 @@ from .core import (
     Experiment,
     ExperimentPeriod,
     Problem,
+    _warn_dropped_period_extras,
 )
 from .math import petab_symbol
 from .models._sbml_utils import (
@@ -624,6 +625,12 @@ class ExperimentsToSbmlConverter:
                 else self.CONDITION_ID_PREEQ_OFF,
             ]
 
+        _warn_dropped_period_extras(
+            experiment,
+            kept_periods,
+            "they were encoded as events",
+            stacklevel=3,
+        )
         experiment.periods = kept_periods
 
     def _create_initial_assignments(
