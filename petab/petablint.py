@@ -193,10 +193,14 @@ def main():
                 validate_yaml_semantics(args.yaml_file_name)
 
                 if petab.is_composite_problem(args.yaml_file_name):
-                    # TODO: further checking:
-                    #  https://github.com/ICB-DCM/PEtab/issues/191
-                    #  petab.CompositeProblem.from_yaml(args.yaml_file_name)
-                    return
+                    # The PEtab v1 specification does not define the
+                    #  semantics of multiple models.
+                    logger.error(
+                        "Validation of PEtab v1 problems with multiple "
+                        "models (multiple entries in `problems`) is not "
+                        "supported."
+                    )
+                    sys.exit(1)
 
                 problem = petab.Problem.from_yaml(args.yaml_file_name)
                 ret = petab.lint.lint_problem(problem)
