@@ -6,11 +6,9 @@ import logging
 import numbers
 import os
 import re
-import warnings
 from collections.abc import Iterable
 from typing import Any, Literal
 
-import libsbml
 import numpy as np
 import pandas as pd
 
@@ -60,7 +58,7 @@ def get_optimization_to_simulation_parameter_mapping(
     measurement_df: pd.DataFrame,
     parameter_df: pd.DataFrame | None = None,
     observable_df: pd.DataFrame | None = None,
-    sbml_model: libsbml.Model = None,
+    *,
     simulation_conditions: pd.DataFrame | None = None,
     warn_unmapped: bool | None = True,
     scaled_parameters: bool = False,
@@ -88,8 +86,6 @@ def get_optimization_to_simulation_parameter_mapping(
     Parameters:
         condition_df, measurement_df, parameter_df, observable_df:
             The dataframes in the PEtab format.
-        sbml_model:
-            The SBML model (deprecated)
         model:
             The model.
         simulation_conditions:
@@ -130,22 +126,6 @@ def get_optimization_to_simulation_parameter_mapping(
         it a value other than ``NaN``. An absent parameter keeps its initial
         assignment.
     """
-    if sbml_model:
-        warnings.warn(
-            "Passing a model via the `sbml_model` argument is "
-            "deprecated, use `model=petab.v1.models.sbml_model."
-            "SbmlModel(...)` instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        from .models.sbml_model import SbmlModel
-
-        if model:
-            raise ValueError(
-                "Arguments `model` and `sbml_model` are mutually exclusive."
-            )
-        model = SbmlModel(sbml_model=sbml_model)
-
     # Ensure inputs are okay
     _perform_mapping_checks(
         measurement_df,
@@ -344,7 +324,7 @@ def get_parameter_mapping_for_condition(
     condition_id: str,
     is_preeq: bool,
     cur_measurement_df: pd.DataFrame | None = None,
-    sbml_model: libsbml.Model = None,
+    *,
     condition_df: pd.DataFrame = None,
     parameter_df: pd.DataFrame = None,
     simulation_parameters: dict[str, str] | None = None,
@@ -370,8 +350,6 @@ def get_parameter_mapping_for_condition(
             PEtab condition DataFrame
         parameter_df:
             PEtab parameter DataFrame
-        sbml_model:
-            The SBML model (deprecated)
         model:
             The model.
         simulation_parameters:
@@ -413,22 +391,6 @@ def get_parameter_mapping_for_condition(
         it a value other than ``NaN``. An absent parameter keeps its initial
         assignment.
     """
-    if sbml_model:
-        warnings.warn(
-            "Passing a model via the `sbml_model` argument is "
-            "deprecated, use `model=petab.v1.models.sbml_model."
-            "SbmlModel(...)` instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        from .models.sbml_model import SbmlModel
-
-        if model:
-            raise ValueError(
-                "Arguments `model` and `sbml_model` are mutually exclusive."
-            )
-        model = SbmlModel(sbml_model=sbml_model)
-
     if simulation_parameters is None:
         simulation_parameters = _get_model_parameters_for_mapping(
             model, parameter_df
