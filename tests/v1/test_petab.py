@@ -161,9 +161,14 @@ def test_get_measurement_parameter_ids():
         }
     )
     expected = ["p1", "p2", "p3", "p4", "p5"]
-    actual = petab.get_measurement_parameter_ids(measurement_df)
-    # ordering is arbitrary
-    assert set(actual) == set(expected)
+    assert petab.get_measurement_parameter_ids(measurement_df) == expected
+
+    # numbers are not IDs; override columns are optional
+    measurement_df = pd.DataFrame(
+        data={OBSERVABLE_PARAMETERS: ["1.0;p1", 2.0, np.nan, "p1"]}
+    )
+    assert petab.get_measurement_parameter_ids(measurement_df) == ["p1"]
+    assert petab.get_measurement_parameter_ids(pd.DataFrame()) == []
 
 
 def test_serialization(petab_problem):

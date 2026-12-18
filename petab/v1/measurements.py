@@ -1,6 +1,5 @@
 """Functions operating on the PEtab measurement table"""
 
-import itertools
 import math
 import numbers
 from pathlib import Path
@@ -155,6 +154,9 @@ def get_measurement_parameter_ids(measurement_df: pd.DataFrame) -> list[str]:
     Return list of ID of parameters which occur in measurement table as
     observable or noise parameter overrides.
 
+    Numeric overrides are not included. Missing override columns are
+    treated as empty.
+
     Arguments:
         measurement_df:
             PEtab measurement DataFrame
@@ -162,17 +164,16 @@ def get_measurement_parameter_ids(measurement_df: pd.DataFrame) -> list[str]:
     Returns:
         List of parameter IDs
     """
-
-    def get_unique_parameters(series):
-        return core.unique_preserve_order(
-            itertools.chain.from_iterable(
-                series.apply(split_parameter_replacement_list)
-            )
+    # dict as ordered set
+    return list(
+        dict.fromkeys(
+            override
+            for column in (OBSERVABLE_PARAMETERS, NOISE_PARAMETERS)
+            if column in measurement_df
+            for value in measurement_df[column].unique()
+            for override in split_parameter_replacement_list(value)
+            if isinstance(override, str)
         )
-
-    return core.unique_preserve_order(
-        get_unique_parameters(measurement_df[OBSERVABLE_PARAMETERS])
-        + get_unique_parameters(measurement_df[NOISE_PARAMETERS])
     )
 
 
