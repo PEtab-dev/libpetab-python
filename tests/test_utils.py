@@ -39,7 +39,8 @@ def test_read_tsv_duplicates(header, duplicates, tmp_path):
     ]:
         with pytest.raises(DuplicateColumnsError) as exc_info:
             _read_tsv(source, "parameter")
-        assert isinstance(exc_info.value, TableError | ValueError)
+        assert isinstance(exc_info.value, TableError)
+        assert isinstance(exc_info.value, ValueError)
         assert exc_info.value.table == "parameter"
         assert exc_info.value.duplicate_columns == duplicates
         assert exc_info.value.file == expected_file

@@ -76,9 +76,11 @@ class HybridizationTable:
         :param kwargs: Passed to the constructor
             (e.g., ``rel_path``, ``base_path``).
         :return: The table.
-        :raises DuplicateColumnsError: If any column name occurs more than
-            once, including names of index levels.
-        :raises MissingColumnsError: If any required column is missing.
+        :raises ~petab.v2.core.DuplicateColumnsError:
+            If any column name occurs more than once, including names of
+            index levels.
+        :raises ~petab.v2.core.MissingColumnsError:
+            If any required column is missing.
         """
         from ..core import _prepare_table_df
 
@@ -101,9 +103,10 @@ class HybridizationTable:
     ) -> HybridizationTable:
         """Create a HybridizationTable from a TSV file.
 
-        :raises DuplicateColumnsError: If any column name occurs more than
-            once.
-        :raises MissingColumnsError: If any required column is missing.
+        :raises ~petab.v2.core.DuplicateColumnsError:
+            If any column name occurs more than once.
+        :raises ~petab.v2.core.MissingColumnsError:
+            If any required column is missing.
         """
         from ..core import _read_table_tsv
 
