@@ -746,3 +746,27 @@ def test_resize_compartment_skips_assignment_rule_species():
         "B",
     }
     assert converted.model.is_valid()
+
+
+def test_added_parameters_are_sorted():
+    """Parameters that are not defined in the model but used in target
+    values are added to the model in a deterministic order."""
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony("""
+        species A = 1
+        species B = 1
+    """)
+    p_ids = [f"p{c}" for c in "jihgfedcba"]
+    q_ids = [f"q{c}" for c in "jihgfedcba"]
+    # first period -> initial assignment
+    problem.add_condition("c_first", A=" + ".join(p_ids))
+    # later period -> event assignment
+    problem.add_condition("c_later", B=" + ".join(q_ids))
+    problem.add_experiment("e1", 0, "c_first", 5, "c_later")
+
+    converted = ExperimentsToSbmlConverter(problem).convert()
+    added_ids = [
+        p.getId() for p in converted.model.sbml_model.getListOfParameters()
+    ]
+    for ids in (p_ids, q_ids):
+        assert [p for p in added_ids if p in ids] == sorted(ids)
