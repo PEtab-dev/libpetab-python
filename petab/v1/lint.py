@@ -405,17 +405,10 @@ def assert_placeholders_only_used_in_own_observable(
                     uses[symbol].append(("used in the condition table", None))
 
     if measurement_df is not None:
-        for column in (OBSERVABLE_PARAMETERS, NOISE_PARAMETERS):
-            if column not in measurement_df:
-                continue
-            for value in measurement_df[column].unique():
-                for override in measurements.split_parameter_replacement_list(
-                    value
-                ):
-                    if isinstance(override, str):
-                        uses[override].append(
-                            ("used in the measurement table", None)
-                        )
+        for override in measurements.get_measurement_parameter_ids(
+            measurement_df
+        ):
+            uses[override].append(("used in the measurement table", None))
 
     clashes = []
     for placeholder, observable_id in placeholders.items():
@@ -480,16 +473,9 @@ def assert_all_parameters_present_in_parameter_df(
     # Override values must be parameter table IDs, but condition table
     #  columns must not be in the parameter table
     if condition_df is not None and measurement_df is not None:
-        override_values = {
-            override
-            for column in (OBSERVABLE_PARAMETERS, NOISE_PARAMETERS)
-            if column in measurement_df
-            for value in measurement_df[column].unique()
-            for override in measurements.split_parameter_replacement_list(
-                value
-            )
-            if isinstance(override, str)
-        }
+        override_values = set(
+            measurements.get_measurement_parameter_ids(measurement_df)
+        )
         if invalid := sorted(
             override_values & (set(condition_df.columns) - {CONDITION_NAME})
         ):

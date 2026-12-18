@@ -311,7 +311,7 @@ def test_override_must_not_be_condition_column(override_column):
         }
     ).set_index(OBSERVABLE_ID)
     condition_df = pd.DataFrame(
-        data={CONDITION_ID: ["c1"], "k": [2.0]}
+        data={CONDITION_ID: ["c1"], CONDITION_NAME: ["c 1"], "k": [2.0]}
     ).set_index(CONDITION_ID)
     measurement_df = pd.DataFrame(
         data={
@@ -323,8 +323,10 @@ def test_override_must_not_be_condition_column(override_column):
             NOISE_PARAMETERS: ["1.0"],
         }
     )
+    # `conditionName` is not a condition table column in this sense
+    measurement_df[override_column] = CONDITION_NAME
     parameter_df = pd.DataFrame(
-        data={PARAMETER_ID: [], ESTIMATE: []}
+        data={PARAMETER_ID: [CONDITION_NAME], ESTIMATE: [1]}
     ).set_index(PARAMETER_ID)
     args = (parameter_df, model, observable_df, measurement_df, condition_df)
 

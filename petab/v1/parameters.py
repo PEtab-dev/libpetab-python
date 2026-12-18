@@ -287,13 +287,9 @@ def create_parameter_df(
         #  referenced in the measurement or condition table (see docstring)
         skip = {id_ for id_, value in ia_values.items() if value is None}
         if skip and measurement_df is not None:
-            for col in (OBSERVABLE_PARAMETERS, NOISE_PARAMETERS):
-                if col not in measurement_df:
-                    continue
-                for value in measurement_df[col]:
-                    skip.difference_update(
-                        measurements.split_parameter_replacement_list(value)
-                    )
+            skip.difference_update(
+                measurements.get_measurement_parameter_ids(measurement_df)
+            )
         if skip and condition_df is not None:
             skip.difference_update(
                 conditions.get_parametric_overrides(condition_df)
