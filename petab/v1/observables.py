@@ -7,7 +7,7 @@ from typing import Literal
 
 import pandas as pd
 
-from .._utils import READ_CSV_FLOAT_KWARGS
+from .._utils import READ_CSV_FLOAT_KWARGS, READ_CSV_NA_KWARGS_V1
 from . import core, lint
 from .C import *
 from .math import sympify_petab
@@ -40,7 +40,10 @@ def get_observable_df(
 
     if isinstance(observable_file, str | Path):
         observable_file = pd.read_csv(
-            observable_file, sep="\t", **READ_CSV_FLOAT_KWARGS
+            observable_file,
+            sep="\t",
+            **READ_CSV_FLOAT_KWARGS,
+            **READ_CSV_NA_KWARGS_V1,
         )
 
     lint.assert_no_leading_trailing_whitespace(

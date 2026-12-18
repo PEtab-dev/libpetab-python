@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .._utils import READ_CSV_FLOAT_KWARGS
+from .._utils import READ_CSV_FLOAT_KWARGS, READ_CSV_NA_KWARGS_V1
 from . import core, lint
 from .C import *
 
@@ -33,7 +33,10 @@ def get_condition_df(
 
     if isinstance(condition_file, str | Path):
         condition_file = pd.read_csv(
-            condition_file, sep="\t", **READ_CSV_FLOAT_KWARGS
+            condition_file,
+            sep="\t",
+            **READ_CSV_FLOAT_KWARGS,
+            **READ_CSV_NA_KWARGS_V1,
         )
 
     lint.assert_no_leading_trailing_whitespace(
