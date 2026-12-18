@@ -260,9 +260,16 @@ class CheckModel(ValidationTask):
         if issue := _check_model_readable(problem.model):
             return issue
 
-        if not problem.model.is_valid():
-            # TODO get actual model validation messages
-            return ValidationError("Model is invalid.")
+        errors = []
+        for level, message in problem.model._get_validation_issues():
+            if level >= logging.ERROR:
+                errors.append(message)
+            else:
+                # not reported: modeling-practice warnings, e.g., about
+                # parameters without values, are common in PEtab problems
+                logger.log(level, message)
+        if errors:
+            return ValidationError("\n".join(errors))
 
         return None
 

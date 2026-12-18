@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import abc
+import logging
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -137,7 +138,8 @@ class Model(abc.ABC):
     def _get_read_error(self) -> str | None:
         """Get the error that prevents reading the model, if any.
 
-        For model types that are read lazily, e.g., via an external tool.
+        E.g., if the model file could not be parsed, or if the model is read
+        lazily via an external tool that fails.
         If there is such an error, most other methods raise.
 
         :returns: The error message, or ``None`` if the model can be read.
@@ -145,6 +147,23 @@ class Model(abc.ABC):
             or the required tools, e.g., due to a bug.
         """
         return None
+
+    def _get_validation_issues(self) -> list[tuple[int, str]]:
+        """Validate this model.
+
+        Like :meth:`is_valid`, but with the messages.
+
+        :returns: The issues as (logging level, message) tuples.
+            The model is valid if there is no issue with level
+            :data:`logging.ERROR` or higher.
+            If the model cannot be read, this is the only issue, see
+            :meth:`_get_read_error`.
+        """
+        if (error := self._get_read_error()) is not None:
+            return [(logging.ERROR, error)]
+        return (
+            [] if self.is_valid() else [(logging.ERROR, "Model is invalid.")]
+        )
 
     @abc.abstractmethod
     def is_state_variable(self, id_: str) -> bool:

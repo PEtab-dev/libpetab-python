@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import itertools
+import logging
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
+from typing import NamedTuple
 
 import libsbml
 import sympy as sp
@@ -13,7 +15,6 @@ from sbmlmath import sbml_math_to_sympy
 from .._utils import _generate_path
 from ..v1.sbml import (
     get_sbml_model,
-    is_sbml_consistent,
     load_sbml_from_string,
     write_sbml,
 )
@@ -22,6 +23,53 @@ from ._entities import EntityCategory, EntityDynamics, EntityInfo
 from .model import Model
 
 __all__ = ["SbmlModel"]
+
+logger = logging.getLogger(__name__)
+
+#: libSBML severities of warnings. Infos are ignored, any other severity is
+#: treated as an error.
+_SBML_WARNINGS = {
+    libsbml.LIBSBML_SEV_WARNING,
+    libsbml.LIBSBML_SEV_GENERAL_WARNING,
+}
+
+
+class _SbmlIssue(NamedTuple):
+    """An error or warning reported by libSBML."""
+
+    severity: int
+    #: Severity and category, e.g., "Error (MathML consistency)".
+    kind: str
+    message: str
+    #: The line in the SBML text. Differs between the original and the
+    #: re-serialized text, e.g., after copying the model.
+    line: int
+
+    def __str__(self):
+        return f"libSBML {self.kind}, line {self.line}: {self.message}"
+
+    def same_issue(self, other: _SbmlIssue) -> bool:
+        """Check whether both describe the same issue, ignoring the line."""
+        return self[:3] == other[:3]
+
+
+def _get_error_log_issues(document: libsbml.SBMLDocument) -> list[_SbmlIssue]:
+    """Get the errors and warnings in the error log of an SBML document."""
+    issues = []
+    for i in range(document.getNumErrors()):
+        error = document.getError(i)
+        if (severity := error.getSeverity()) == libsbml.LIBSBML_SEV_INFO:
+            continue
+        issues.append(
+            _SbmlIssue(
+                severity=severity,
+                kind=f"{error.getSeverityAsString()} "
+                f"({error.getCategoryAsString()})",
+                message=error.getMessage().strip(),
+                line=error.getLine(),
+            )
+        )
+    return issues
 
 
 class SbmlModel(Model):
@@ -65,6 +113,21 @@ class SbmlModel(Model):
         self.sbml_model: libsbml.Model | None = sbml_model
 
         self._model_id = model_id or sbml_model.getIdAttribute()
+        # The SBML document, and the issues in its error log, e.g., from
+        #  parsing the SBML file. libSBML's consistency checks would change
+        #  the log.
+        document = (
+            sbml_model.getSBMLDocument()
+            if sbml_model is not None
+            else sbml_document
+        )
+        self._initial_issues: (
+            tuple[libsbml.SBMLDocument | None, list[_SbmlIssue]] | None
+        ) = (
+            (document, _get_error_log_issues(document))
+            if document is not None
+            else None
+        )
 
     def __getstate__(self):
         """Return state for pickling"""
@@ -77,6 +140,7 @@ class SbmlModel(Model):
         exclude = ["sbml_reader", "sbml_document", "sbml_model"]
         for key in exclude:
             state.pop(key)
+        state["_initial_issues"] = self._get_initial_issues()
 
         return state
 
@@ -90,8 +154,12 @@ class SbmlModel(Model):
                 self.sbml_document,
                 self.sbml_model,
             ) = load_sbml_from_string(sbml_string)
+        else:
+            self.sbml_reader = self.sbml_document = self.sbml_model = None
 
+        initial_issues = state.pop("_initial_issues")
         self.__dict__.update(state)
+        self._initial_issues = (self.sbml_document, initial_issues)
 
     @staticmethod
     def from_file(
@@ -317,7 +385,87 @@ class SbmlModel(Model):
         return ids
 
     def is_valid(self) -> bool:
-        return is_sbml_consistent(self.sbml_model.getSBMLDocument())
+        """Check whether the model is free of SBML errors.
+
+        Uses libSBML's consistency checks, except for unit consistency, on
+        the current model.
+        Issues in the SBML document's error log when this object was created
+        (e.g., parse errors) are also reported while that document is in
+        use, even after changes to the model.
+        Errors and warnings are logged.
+        """
+        issues = self._get_validation_issues()
+        for level, message in issues:
+            logger.log(level, message)
+        return all(level < logging.ERROR for level, _ in issues)
+
+    def _get_validation_issues(self) -> list[tuple[int, str]]:
+        """Get libSBML's errors and warnings for the model.
+
+        See :meth:`is_valid` and :meth:`Model._get_validation_issues`.
+        The checks run on a copy of the SBML document, which does not
+        modify the document, and is not affected by its error log: libSBML
+        skips the checks if the error log contains errors.
+        """
+        if (error := self._get_read_error()) is not None:
+            return [(logging.ERROR, error)]
+
+        document = self.sbml_model.getSBMLDocument().clone()
+        # `clone` does not copy the error log (libSBML 5.21), but to be sure
+        document.getErrorLog().clearLog()
+        document.setConsistencyChecks(
+            libsbml.LIBSBML_CAT_UNITS_CONSISTENCY, False
+        )
+        document.checkConsistency()
+        fresh_issues = _get_error_log_issues(document)
+        # e.g., if the consistency checks had run before
+        issues = [
+            initial
+            for initial in self._get_initial_issues()
+            if not any(initial.same_issue(issue) for issue in fresh_issues)
+        ] + fresh_issues
+
+        return [
+            (
+                logging.WARNING
+                if issue.severity in _SBML_WARNINGS
+                else logging.ERROR,
+                str(issue),
+            )
+            for issue in issues
+        ]
+
+    def _get_read_error(self) -> str | None:
+        """Get libSBML's errors if the SBML document contains no model.
+
+        E.g., if the SBML text could not be parsed.
+        """
+        if self.sbml_model is not None:
+            return None
+        return "\n".join(
+            str(issue)
+            for issue in self._get_initial_issues()
+            if issue.severity not in _SBML_WARNINGS
+        ) or ("The SBML document does not contain a model.")
+
+    def _get_initial_issues(self) -> list[_SbmlIssue]:
+        """Get the issues in the current SBML document's initial error log.
+
+        :returns: The issues. Empty if the current document is not the one
+            this object was created with.
+        """
+        if self._initial_issues is None:
+            return []
+        initial_document, issues = self._initial_issues
+        current_document = (
+            self.sbml_model.getSBMLDocument()
+            if self.sbml_model is not None
+            else self.sbml_document
+        )
+        # `SBase.__eq__` compares the underlying objects, not the proxies
+        if current_document != initial_document:
+            return []
+        return issues
 
     def is_state_variable(self, id_: str) -> bool:
         return (
