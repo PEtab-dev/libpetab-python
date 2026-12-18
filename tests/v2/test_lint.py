@@ -238,6 +238,142 @@ def test_mapped_model_entity_in_condition_target_value(clean_pysb_exports):
     assert (error := check.run(problem)) is None, error
 
 
+def _override_problem(override, noise=1, **conditions) -> Problem:
+    """A problem with one observable placeholder ``s`` and one noise
+    placeholder ``n``, overridden by ``override`` and ``noise``."""
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony(
+        """
+        species A = 10; k = 1; k2 = 1; r := 2 * k;
+        J0: A -> ; k * k2 * A
+        """
+    )
+    problem.add_condition("c1", **(conditions or {"k2": 2}))
+    problem.add_experiment("e1", 0, "c1")
+    problem.add_observable(
+        "obs_a",
+        "s * A",
+        noise_formula="n",
+        observable_placeholders=["s"],
+        noise_placeholders=["n"],
+    )
+    problem.add_measurement(
+        "obs_a",
+        experiment_id="e1",
+        time=1,
+        measurement=5,
+        observable_parameters=[override],
+        noise_parameters=[noise],
+    )
+    problem.add_parameter("k", estimate=True, nominal_value=1, lb=0, ub=10)
+    return problem
+
+
+@pytest.mark.parametrize(
+    "override, noise, conditions, expected",
+    [
+        # condition targets: a parameter and a species
+        ("k2", 1, {}, "`k2` is used in `observableParameters`"),
+        (1, "k2", {}, "`k2` is used in `noiseParameters`"),
+        ("A", 1, {"A": 2}, "`A` is used in `observableParameters`"),
+    ],
+)
+def test_override_value_is_condition_target(
+    override, noise, conditions, expected
+):
+    """Override values must not be condition targets."""
+    problem = _override_problem(override, noise, **conditions)
+    target = override if isinstance(override, str) else noise
+    assert target in get_required_parameters_for_parameter_table(problem)
+
+    error = CheckAllParametersPresentInParameterTable().run(problem)
+    assert error is not None
+    assert expected in error.message
+    assert "it is a condition target" in error.message
+    assert [
+        issue
+        for issue in problem.validate()
+        if issue.level >= ValidationIssueSeverity.ERROR
+    ]
+
+
+@pytest.mark.parametrize(
+    "override, expected",
+    [
+        ("A", "`A` (sbml:Species) cannot be listed in the parameter table"),
+        ("r", "`r` (sbml:Parameter) cannot be listed in the parameter table"),
+        ("obs_a", "but it is an observable ID"),
+        ("c1", "but it is a condition ID"),
+        ("p_new", "but it is missing from the parameter table"),
+    ],
+)
+def test_override_value_not_in_parameter_table(override, expected):
+    """Override values that are not in the parameter table are reported
+    with the reason."""
+    problem = _override_problem(override)
+    error = CheckAllParametersPresentInParameterTable().run(problem)
+    assert error is not None
+    assert f"`{override}` is used in `observableParameters`" in error.message
+    assert expected in error.message
+
+
+@pytest.mark.parametrize("override", ["A", "r"])
+def test_override_value_model_entity_in_parameter_table(override):
+    """Override values do not make model entities valid parameter table
+    entries."""
+    problem = _override_problem(override)
+    problem.add_parameter(override, estimate=True, lb=0, ub=1)
+    assert override not in get_valid_parameters_for_parameter_table(problem)
+    error = CheckAllParametersPresentInParameterTable().run(problem)
+    assert error is not None
+    assert "Extraneous parameter(s)" in error.message
+
+
+def test_override_value_valid():
+    """Model parameters and new parameters in the parameter table are valid
+    override values."""
+    for override in ("k", "p_new"):
+        problem = _override_problem(override)
+        if override == "p_new":
+            problem.add_parameter("p_new", estimate=True, lb=0, ub=1)
+        assert not [
+            issue
+            for issue in problem.validate()
+            if issue.level >= ValidationIssueSeverity.ERROR
+        ], override
+
+
+def test_override_value_species_alias(clean_pysb_exports):
+    """Mapping-table aliases of species are no valid override values."""
+    pysb_model = pysb.Model("test_model", _export=False)
+    pysb_model.add_component(pysb.Monomer("A", _export=False))
+    pysb_model.add_component(pysb.Parameter("k", 1, _export=False))
+    problem = Problem()
+    problem.model = PySBModel(model=pysb_model, model_id="test_model")
+    problem.add_mapping("A_c", "A()")
+    problem.add_observable(
+        "obs_a", "s * k", noise_formula=1, observable_placeholders=["s"]
+    )
+    problem.add_condition("c1", k=2)
+    problem.add_experiment("e1", 0, "c1")
+    problem.add_measurement(
+        "obs_a",
+        experiment_id="e1",
+        time=1,
+        measurement=5,
+        observable_parameters=["A_c"],
+    )
+    check = CheckAllParametersPresentInParameterTable()
+    error = check.run(problem)
+    assert error is not None
+    assert "`A()` (pysb:species) cannot be listed" in error.message
+
+    problem.add_parameter("A_c", estimate=True, lb=0, ub=1)
+    error = check.run(problem)
+    assert error is not None
+    assert "Extraneous parameter(s)" in error.message
+
+
 def test_time_in_condition_target_value_not_a_parameter():
     """`time` in condition target values is not a parameter."""
     problem = Problem()
