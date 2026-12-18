@@ -11,7 +11,7 @@ import pandas as pd
 import sympy as sp
 from pydantic import AnyUrl, BaseModel, ConfigDict, Field, field_validator
 
-from petab._utils import READ_CSV_NA_KWARGS_V2, _generate_path
+from petab._utils import _generate_path
 from petab.v1.math import petab_math_str, sympify_petab
 
 from .. import C
@@ -76,7 +76,11 @@ class HybridizationTable:
         :param kwargs: Passed to the constructor
             (e.g., ``rel_path``, ``base_path``).
         :return: The table.
-        :raises MissingColumnsError: If any required column is missing.
+        :raises ~petab.v2.core.DuplicateColumnsError:
+            If any column name occurs more than once, including names of
+            index levels.
+        :raises ~petab.v2.core.MissingColumnsError:
+            If any required column is missing.
         """
         from ..core import _prepare_table_df
 
@@ -97,12 +101,16 @@ class HybridizationTable:
         file_path: str | Path,
         base_path: str | Path | None = None,
     ) -> HybridizationTable:
-        """Create a HybridizationTable from a TSV file."""
-        df = pd.read_csv(
-            _generate_path(file_path, base_path),
-            sep="\t",
-            **READ_CSV_NA_KWARGS_V2,
-        )
+        """Create a HybridizationTable from a TSV file.
+
+        :raises ~petab.v2.core.DuplicateColumnsError:
+            If any column name occurs more than once.
+        :raises ~petab.v2.core.MissingColumnsError:
+            If any required column is missing.
+        """
+        from ..core import _read_table_tsv
+
+        df = _read_table_tsv(file_path, cls.__name__, base_path)
         return cls.from_df(df, rel_path=file_path, base_path=base_path)
 
     def to_df(self) -> pd.DataFrame:

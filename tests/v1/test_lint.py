@@ -1,6 +1,9 @@
+import io
 import os
+import re
 import subprocess
 from math import nan
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -957,3 +960,117 @@ def test_check_positive_bounds_for_scaled_parameters():
 
     with pytest.raises(AssertionError, match="positive"):
         lint.check_parameter_df(parameter_df)
+
+
+_FUJITA_DIR = Path(__file__).parents[2] / "doc" / "example" / "example_Fujita"
+
+
+@pytest.mark.parametrize(
+    "table, file_name",
+    [
+        ("condition", "Fujita_experimentalCondition.tsv"),
+        ("measurement", "Fujita_measurementData.tsv"),
+        ("observable", "Fujita_observables.tsv"),
+        ("parameter", "Fujita_parameters.tsv"),
+        ("visualization", "Fujita_visuSpec_small.tsv"),
+        ("simulation", "Fujita_simulatedData.tsv"),
+    ],
+)
+def test_read_duplicate_columns(table, file_name, tmp_path):
+    """Duplicate columns in table files are reported."""
+    df = pd.read_csv(_FUJITA_DIR / file_name, sep="\t")
+    reader = getattr(petab, f"get_{table}_df")
+    file = tmp_path / "table.tsv"
+    df.to_csv(file, sep="\t", index=False)
+    reader(file)
+
+    for column in df.columns:
+        # `pandas.read_csv` would rename the duplicate to `<column>.1`
+        dup_df = pd.concat([df, df[[column]]], axis=1)
+        dup_df.to_csv(file, sep="\t", index=False)
+        with pytest.raises(
+            petab.DuplicateColumnsError,
+            match=f"^{table.capitalize()} table has duplicate column.*: "
+            f"{re.escape(column)}\\. File: .*table\\.tsv$",
+        ) as exc_info:
+            reader(file)
+        assert exc_info.value.table == table
+        assert exc_info.value.duplicate_columns == [column]
+
+        if table in ("visualization", "simulation"):
+            # these readers also accept buffers
+            buffer = io.StringIO(dup_df.to_csv(sep="\t", index=False))
+            with pytest.raises(petab.DuplicateColumnsError):
+                reader(buffer)
+
+    # columns that only look like renamed duplicates are fine
+    df.assign(**{f"{df.columns[0]}.1": "x"}).to_csv(
+        file, sep="\t", index=False
+    )
+    reader(file)
+
+    if table in ("visualization", "simulation"):
+        buffer = io.StringIO(df.to_csv(sep="\t", index=False))
+        assert len(reader(buffer)) == len(df)
+
+
+@pytest.mark.parametrize(
+    "table", ["condition", "observable", "measurement", "parameter"]
+)
+def test_lint_problem_duplicate_columns(table, caplog):
+    """Duplicate columns are reported by lint_problem, not raised."""
+    problem = petab.Problem.from_yaml(_FUJITA_DIR / "Fujita.yaml")
+    df = getattr(problem, f"{table}_df")
+    assert not lint.lint_problem(problem)
+
+    for column in df.columns:
+        dup_df = pd.concat([df, df[[column]]], axis=1)
+        caplog.clear()
+        setattr(problem, f"{table}_df", dup_df)
+        assert lint.lint_problem(problem)
+        assert (
+            f"{table.capitalize()} table has duplicate column(s): {column}."
+            in caplog.text
+        )
+        with pytest.raises(
+            AssertionError, match=f"duplicate column.*: {re.escape(column)}"
+        ):
+            getattr(lint, f"check_{table}_df")(dup_df)
+
+
+def test_petablint_duplicate_columns(tmp_path):
+    """petablint reports duplicate columns without a traceback."""
+    for file in _FUJITA_DIR.iterdir():
+        if file.is_file():
+            (tmp_path / file.name).write_bytes(file.read_bytes())
+    file = tmp_path / "Fujita_observables.tsv"
+    df = pd.read_csv(file, sep="\t")
+    pd.concat([df, df[[OBSERVABLE_ID]]], axis=1).to_csv(
+        file, sep="\t", index=False
+    )
+    # from YAML, and from individual tables (deprecated)
+    for args in [
+        [str(tmp_path / "Fujita.yaml")],
+        [
+            *("-s", str(tmp_path / "Fujita_model.xml")),
+            *("-c", str(tmp_path / "Fujita_experimentalCondition.tsv")),
+            *("-m", str(tmp_path / "Fujita_measurementData.tsv")),
+            *("-p", str(tmp_path / "Fujita_parameters.tsv")),
+            *("-o", str(file)),
+        ],
+    ]:
+        result = subprocess.run(  # noqa: S603
+            ["petablint", *args],  # noqa: S607
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        output = result.stdout + result.stderr
+        assert result.returncode == 1
+        assert (
+            "Observable table has duplicate column(s): "
+            f"{OBSERVABLE_ID}. File:" in output
+        )
+        assert "Traceback" not in output
+        # reported directly, without re-reading the files to find the culprit
+        assert "Failed to load PEtab problem" not in output
