@@ -226,13 +226,14 @@ def _not_nan(v: float, info: ValidationInfo) -> float:
     return v
 
 
+def _is_missing(v: Any) -> bool:
+    """Check whether a value is a missing value (NaN, None, "", ...)."""
+    return pd.api.types.is_scalar(v) and (pd.isna(v) or v == "")
+
+
 def _convert_nan_to_none(v):
-    """Convert NaN or "" to None."""
-    if isinstance(v, float) and np.isnan(v):
-        return None
-    if isinstance(v, str) and v == "":
-        return None
-    return v
+    """Convert missing values (see :func:`_is_missing`) to None."""
+    return None if _is_missing(v) else v
 
 
 def _reset_index(df: pd.DataFrame) -> pd.DataFrame:
@@ -829,7 +830,7 @@ class Condition(BaseModel):
         """Add a change to the set."""
         if not isinstance(other, Change):
             raise TypeError("Can only add Change to Condition")
-        return Condition(id=self.id, changes=self.changes + [other])
+        return self.model_copy(update={"changes": [*self.changes, other]})
 
     def __iadd__(self, other: Change) -> Self:
         """Add a change to the set in place."""
@@ -982,7 +983,7 @@ class Experiment(BaseModel):
         """Add a period to the experiment."""
         if not isinstance(other, ExperimentPeriod):
             raise TypeError("Can only add ExperimentPeriod to Experiment")
-        return Experiment(id=self.id, periods=self.periods + [other])
+        return self.model_copy(update={"periods": [*self.periods, other]})
 
     def __iadd__(self, other: ExperimentPeriod) -> Self:
         """Add a period to the experiment in place."""
@@ -1062,7 +1063,9 @@ class ExperimentTable(BaseTable[Experiment]):
                         continue
                     # empty cells are missing values
                     values = [
-                        row[column] for row in rows if not _is_na(row[column])
+                        row[column]
+                        for row in rows
+                        if not _is_missing(row[column])
                     ]
                     if not values:
                         continue
@@ -1125,10 +1128,10 @@ def _merge_extras(
     extras = {
         key: value
         for key, value in (experiment.model_extra or {}).items()
-        if not _is_na(value)
+        if not _is_missing(value)
     }
     for key, value in (period.model_extra or {}).items():
-        if _is_na(value):
+        if _is_missing(value):
             continue
         if key in extras and not _same_value(extras[key], value):
             raise ValueError(
@@ -1146,11 +1149,6 @@ def _merge_extras(
             f"field(s) {sorted(clashes)} clash with standard columns."
         )
     return extras
-
-
-def _is_na(value: Any) -> bool:
-    """Check whether a table value is missing (NaN, None, "", ...)."""
-    return pd.api.types.is_scalar(value) and (pd.isna(value) or value == "")
 
 
 def _same_value(a: Any, b: Any) -> bool:

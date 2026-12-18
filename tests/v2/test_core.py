@@ -270,6 +270,32 @@ def test_experiment_add_periods():
     assert exp2.periods == [p1, p2, p3]
     assert exp.periods == [p1, p2]
 
+    # extra fields are kept, but not shared
+    exp.label = "a"
+    exp3 = exp + p3
+    assert exp3.label == "a"
+    exp3.label = "b"
+    assert exp.label == "a"
+
+
+def test_condition_add_changes():
+    """Test operators for Condition"""
+    c1 = Change(target_id="k1", target_value=1)
+    c2 = Change(target_id="k2", target_value=2)
+    cond = Condition(id="c1", changes=[c1], label="a")
+
+    cond2 = cond + c2
+    assert cond2.changes == [c1, c2]
+    assert cond.changes == [c1]
+    # extra fields are kept, but not shared
+    assert cond2.label == "a"
+    cond2.label = "b"
+    assert cond.label == "a"
+
+    cond += c2
+    assert cond.changes == [c1, c2]
+    assert cond.label == "a"
+
 
 def test_condition_table_add_changes():
     condition_table = ConditionTable()
@@ -705,6 +731,21 @@ def test_condition_table_from_df_condition_id():
     # renaming a condition is reflected in the output
     loaded.conditions[0].id = "c2"
     assert loaded.to_df()[CONDITION_ID].tolist() == ["c2"]
+
+
+@pytest.mark.parametrize(
+    "missing", [np.nan, np.float32("nan"), "", None, pd.NA, pd.NaT]
+)
+def test_missing_values_to_none(missing):
+    """Missing values of optional fields are converted to None."""
+    m = Measurement(
+        model_id=missing,
+        observable_id="obs1",
+        experiment_id="e1",
+        time=1,
+        measurement=1,
+    )
+    assert m.model_id is None
 
 
 def test_measurement_table_empty_model_id(tmp_path):
