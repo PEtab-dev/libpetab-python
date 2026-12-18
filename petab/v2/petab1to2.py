@@ -810,6 +810,8 @@ def v1v2_parameter_df(
     )
 
     # if uniform, we need to explicitly set the parameters
+    no_prior = []
+
     def update_prior_pars(row):
         prior_type = row.get(v2.C.PRIOR_DISTRIBUTION)
         prior_pars = row.get(v2.C.PRIOR_PARAMETERS)
@@ -817,14 +819,32 @@ def v1v2_parameter_df(
         if prior_type in (v2.C.UNIFORM, v2.C.LOG_UNIFORM) and pd.isna(
             prior_pars
         ):
-            return (
-                f"{row[v2.C.LOWER_BOUND]}{v2.C.PARAMETER_SEPARATOR}"
-                f"{row[v2.C.UPPER_BOUND]}"
-            )
+            lb, ub = row[v2.C.LOWER_BOUND], row[v2.C.UPPER_BOUND]
+            if pd.isna(lb) or pd.isna(ub):
+                if row[v2.C.ESTIMATE] == "true":
+                    raise ValueError(
+                        f"Estimated parameter `{row[v2.C.PARAMETER_ID]}' "
+                        "has no bounds."
+                    )
+                no_prior.append(row[v2.C.PARAMETER_ID])
+                return None, None
+            return prior_type, f"{lb}{v2.C.PARAMETER_SEPARATOR}{ub}"
 
-        return prior_pars
+        return prior_type, prior_pars
 
-    df[v2.C.PRIOR_PARAMETERS] = df.apply(update_prior_pars, axis=1)
+    if v2.C.PRIOR_DISTRIBUTION in df.columns:
+        df[[v2.C.PRIOR_DISTRIBUTION, v2.C.PRIOR_PARAMETERS]] = df.apply(
+            update_prior_pars, axis=1, result_type="expand"
+        )
+    elif v2.C.PRIOR_PARAMETERS not in df.columns:
+        df[v2.C.PRIOR_PARAMETERS] = None
+    if no_prior:
+        warnings.warn(
+            "The uniform priors of the non-estimated parameters "
+            f"{', '.join(no_prior)} were dropped, because they have neither "
+            "prior parameters nor bounds.",
+            stacklevel=9,
+        )
 
     return df
 

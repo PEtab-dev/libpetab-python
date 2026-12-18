@@ -332,7 +332,8 @@ def test_petab1to2_priors(
 def test_petab1to2_default_priors(tmp_path, estimate_k1, sigma_prior):
     """The default prior is only made explicit for estimated parameters,
     and only if any estimated parameter has a prior. Priors of
-    non-estimated parameters are kept."""
+    non-estimated parameters are kept, unless they are uniform priors without
+    parameters and bounds."""
     fixed = {
         v1.C.PARAMETER_SCALE: v1.C.LIN,
         v1.C.LOWER_BOUND: np.nan,
@@ -351,7 +352,7 @@ def test_petab1to2_default_priors(tmp_path, estimate_k1, sigma_prior):
         observables=[
             {
                 v1.C.OBSERVABLE_ID: "obs_B",
-                v1.C.OBSERVABLE_FORMULA: "B + offset1 + offset2",
+                v1.C.OBSERVABLE_FORMULA: "B + offset1 + offset2 + offset3",
                 v1.C.NOISE_FORMULA: "sigma",
             }
         ],
@@ -366,9 +367,15 @@ def test_petab1to2_default_priors(tmp_path, estimate_k1, sigma_prior):
                 v1.C.OBJECTIVE_PRIOR_PARAMETERS: "0;1",
             },
             fixed | {v1.C.PARAMETER_ID: "offset2"},
+            fixed
+            | {
+                v1.C.PARAMETER_ID: "offset3",
+                v1.C.OBJECTIVE_PRIOR_TYPE: v1.C.PARAMETER_SCALE_UNIFORM,
+            },
         ],
     )
-    problem = petab1to2(yaml_file)
+    with pytest.warns(UserWarning, match="offset3 were dropped"):
+        problem = petab1to2(yaml_file)
 
     if estimate_k1 and sigma_prior:
         assert problem["k1"].prior_distribution == v2.C.UNIFORM
@@ -379,6 +386,25 @@ def test_petab1to2_default_priors(tmp_path, estimate_k1, sigma_prior):
     assert problem["offset1"].prior_distribution == v2.C.NORMAL
     assert problem["offset1"].prior_parameters == [0, 1]
     assert problem["offset2"].prior_distribution is None
+    assert problem["offset3"].prior_distribution is None
+    assert problem["offset3"].prior_parameters == []
+
+
+def test_petab1to2_uniform_prior_estimated_without_bounds(tmp_path):
+    """An estimated parameter without bounds can't get a default uniform
+    prior."""
+    yaml_file = _write_v1_problem(
+        tmp_path,
+        parameters=[
+            _K1
+            | {
+                v1.C.LOWER_BOUND: np.nan,
+                v1.C.OBJECTIVE_PRIOR_TYPE: v1.C.PARAMETER_SCALE_UNIFORM,
+            }
+        ],
+    )
+    with pytest.raises(ValueError, match="`k1' has no bounds"):
+        petab1to2(yaml_file, validate=False)
 
 
 @pytest.mark.filterwarnings(
@@ -742,7 +768,10 @@ def test_petab1to2_reparametrize_overrides(tmp_path):
     assert not v1.lint_problem(v1.Problem.from_yaml(yaml_file))
     # s2-s4 aren't selected, but share the placeholder with s1
     outdir = tmp_path / "v2"
-    with pytest.warns(UserWarning, match="non-estimated parameters s4 were"):
+    with (
+        pytest.warns(UserWarning, match="s4 were dropped, because they have"),
+        pytest.warns(UserWarning, match="s4 were dropped, because they can"),
+    ):
         petab1to2(yaml_file, outdir, reparametrize="priors")
     problem = v2.Problem.from_yaml(outdir / Path(yaml_file).name)
     assert not problem.validate().has_errors()

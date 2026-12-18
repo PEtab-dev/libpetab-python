@@ -7,6 +7,7 @@ import pytest
 from petab_sciml import Input, Node
 from pydantic import ConfigDict
 
+from petab.v1.math import sympify_petab
 from petab.v2 import C
 from petab.v2.core import *
 from petab.v2.core import ModelFile, ProblemExtensions
@@ -340,6 +341,15 @@ def test_hybridization_invalid_math_rejected():
     """Invalid PEtab math target values are rejected when parsed."""
     with pytest.raises(ValueError):
         Hybridization(target_id="alpha", target_value="1 +* 2")
+
+
+def test_hybridization_table_from_tsv_na(tmp_path):
+    """Only empty cells are read as missing values."""
+    tsv_file = tmp_path / "hybridization.tsv"
+    tsv_file.write_text(f"{C.TARGET_ID}\t{C.TARGET_VALUE}\nNA\tnull\n")
+    (hyb,) = HybridizationTable.from_tsv(tsv_file).hybridizations
+    assert hyb.target_id == "NA"
+    assert hyb.target_value == sympify_petab("null")
 
 
 @pytest.mark.parametrize("target_value", ["A^2", "abs(A)", "A > 0"])
