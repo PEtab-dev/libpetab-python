@@ -1998,7 +1998,23 @@ def test_split_by_model():
     assert [m.petab_id for m in sub_problems["model_A"].mappings] == []
     assert [m.petab_id for m in sub_problems["model_B"].mappings] == ["k_B"]
 
+    # parameters that are not allowed in the parameter table are kept in
+    #  the parts that refer to them or whose model defines them
+    for parameter_id in ("x_A", "x_B"):
+        problem.add_parameter(parameter_id, nominal_value=1, lb=0.1, ub=10)
+    # annotations don't make a parameter part of a sub-problem
+    problem.add_mapping("k_A", name="production rate A")
+    sub_problems = problem.split_by_model()
+    assert sub_problems["model_A"].x_ids == ["k_A", "k_deg", "sigma", "x_A"]
+    assert sub_problems["model_B"].x_ids == ["k_B", "k_deg", "sigma", "x_B"]
+    # condition target, not a model entity
+    problem.conditions[0].changes[0].target_id = "y_A"
+    problem.parameters[-2].id = "y_A"
+    sub_problems = problem.split_by_model()
+    assert sub_problems["model_A"].x_ids == ["k_A", "k_deg", "sigma", "y_A"]
+
     # mappings to non-model entities, e.g., of extensions, are kept
+    problem = _two_model_problem()
     problem.add_mapping("net1_ps", "net1.parameters")
     for sub_problem in problem.split_by_model().values():
         assert "net1_ps" in {m.petab_id for m in sub_problem.mappings}
@@ -2077,6 +2093,35 @@ def test_validate_multi_model():
     assert any(
         r.message.startswith("Model `model_B`: ")
         and "obs_undefined" in r.message
+        for r in result
+    ), result
+
+    # parameters that are not allowed in the parameter table are reported
+    #  by the checks of the model that defines them
+    problem = _two_model_problem()
+    problem.add_parameter("x_B", nominal_value=1, lb=0.1, ub=10)
+    result = problem.validate()
+    assert result.has_errors()
+    assert all(
+        r.message.startswith("Model `model_B`: ") and "x_B" in r.message
+        for r in result
+    ), result
+
+    # ... also if they are valid for another model
+    problem = _two_model_problem()
+    problem.add_observable("obs_B2", "x_B", "x_A")
+    problem.add_measurement(
+        "obs_B2",
+        experiment_id="eB",
+        time=1,
+        measurement=1,
+        model_id="model_B",
+    )
+    problem.add_parameter("x_A", nominal_value=1, lb=0.1, ub=10)
+    result = problem.validate()
+    assert result.has_errors()
+    assert all(
+        r.message.startswith("Model `model_A`: ") and "x_A" in r.message
         for r in result
     ), result
 
