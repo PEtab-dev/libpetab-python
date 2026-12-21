@@ -225,10 +225,22 @@ def test_is_valid_detects_broken_model(monkeypatch):
         "begin functions\n f() = undefined_symbol\nend functions\n", "m"
     )
     assert model.is_valid() is False
-    with pytest.raises(BngError, match="undefined_symbol"):
+    with pytest.raises(BngError, match="undefined_symbol") as exc_info:
         model.get_parameter_ids()
     # read only once
     assert len(calls) == 1
+    assert model._get_read_error() == str(exc_info.value)
+
+    # The cached error is not re-raised: its traceback and context would
+    #  change with each raise.
+    try:
+        raise KeyError("unrelated")
+    except KeyError:
+        with pytest.raises(BngError) as exc_info2:
+            model.get_parameter_ids()
+    assert exc_info2.value is not exc_info.value
+    assert str(exc_info2.value) == str(exc_info.value)
+    assert exc_info2.value.__suppress_context__
 
 
 @requires_bng

@@ -2098,6 +2098,52 @@ def test_validate_multi_model():
     assert any("duplicate IDs: ['c_dup']" in r.message for r in result), result
 
 
+def test_validate_unreadable_models(monkeypatch):
+    """Unreadable models are reported, and stop validation."""
+
+    def broken():
+        raise RuntimeError("some bug")
+
+    # single model
+    problem = _two_model_problem().split_by_model()["model_A"]
+    assert len(problem.models) == 1
+    assert problem.validate() == []
+    monkeypatch.setattr(
+        problem.model, "_get_read_error", lambda: "some read error"
+    )
+    # also without `CheckModel`
+    for tasks in (None, [CheckUnusedConditions()]):
+        result = problem.validate(tasks)
+        assert len(result) == 1, result
+        assert result[0].level == ValidationIssueSeverity.CRITICAL
+        assert result[0].task == "CheckModel"
+        assert result[0].message == "Model `model_A`: some read error"
+
+    # multiple models: reported before splitting the problem
+    problem = _two_model_problem()
+    model_a, model_b = problem.models
+    monkeypatch.setattr(model_a, "_get_read_error", lambda: "some read error")
+    # other errors are reported as such, and don't escape `validate`
+    monkeypatch.setattr(model_b, "_get_read_error", broken)
+
+    def split_by_model():
+        raise AssertionError("must not be called")
+
+    monkeypatch.setattr(problem, "split_by_model", split_by_model)
+    result = problem.validate()
+    assert len(result) == 2, result
+    assert (result[0].level, result[0].task, result[0].message) == (
+        ValidationIssueSeverity.CRITICAL,
+        "CheckModel",
+        "Model `model_A`: some read error",
+    )
+    assert result[1].level == ValidationIssueSeverity.CRITICAL
+    assert result[1].message.startswith(
+        "Validation task CheckModel (model `model_B`) failed with exception: "
+        "some bug"
+    )
+
+
 def _all_columns(df: pd.DataFrame) -> list[str]:
     """Get the column names of a table DataFrame, including the index."""
     if isinstance(df.index, pd.RangeIndex):
