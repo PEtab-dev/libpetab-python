@@ -183,9 +183,11 @@ def test_from_df_missing_required_columns(table_cls):
     # a DataFrame without any columns is an empty table
     assert table_cls.from_df(pd.DataFrame()).elements == []
 
+    label = table_cls.__name__.removesuffix("Table")
     for column in row:
         with pytest.raises(
-            MissingColumnsError, match=f"column.*: {column}\\.$"
+            MissingColumnsError,
+            match=f"^{label} table is missing .*column.*: {column}\\.$",
         ):
             table_cls.from_df(df.drop(columns=column))
 
@@ -193,7 +195,11 @@ def test_from_df_missing_required_columns(table_cls):
     column = df.columns[-1]
     with pytest.raises(MissingColumnsError, match="whitespace") as exc_info:
         table_cls.from_df(df.rename(columns={column: f"{column} "}))
-    assert exc_info.value.table == table_cls.__name__
+    assert exc_info.value.table == label.lower()
+    # class names are accepted as well
+    assert MissingColumnsError(table_cls.__name__, [column]).table == (
+        label.lower()
+    )
     assert exc_info.value.missing_columns == [column]
     assert exc_info.value.file is None
 
@@ -670,7 +676,9 @@ def test_experiment_table_extra_columns(tmp_path):
         ExperimentTable.from_df(df)
 
     # a column named like the `condition_ids` field is rejected
-    with pytest.raises(TableError, match="must not contain a column named"):
+    with pytest.raises(
+        TableError, match="^Experiment table must not contain a column named"
+    ):
         ExperimentTable.from_df(
             df.drop(columns="weight").assign(condition_ids="c9")
         )
@@ -678,7 +686,10 @@ def test_experiment_table_extra_columns(tmp_path):
     # column names must be strings
     df_int_col = df.drop(columns="weight")
     df_int_col[0] = 1
-    with pytest.raises(TableError, match=r"must be strings: \[0\]"):
+    with pytest.raises(
+        TableError,
+        match=r"^Experiment table column names must be strings: \[0\]",
+    ):
         ExperimentTable.from_df(df_int_col)
 
 
@@ -956,12 +967,12 @@ def test_empty_condition_and_experiment_ids(empty_id):
     )
     with pytest.raises(
         EmptyIdError,
-        match=rf"ConditionTable has 2 row\(s\) with empty {CONDITION_ID}\.",
+        match=rf"^Condition table has 2 row\(s\) with empty {CONDITION_ID}\.",
     ):
         ConditionTable.from_df(condition_df)
     with pytest.raises(
         EmptyIdError,
-        match=rf"ExperimentTable has 2 row\(s\) with empty "
+        match=rf"^Experiment table has 2 row\(s\) with empty "
         rf"{C.EXPERIMENT_ID}\.",
     ):
         ExperimentTable.from_df(experiment_df)
@@ -1760,7 +1771,7 @@ def test_petablint_v2(tmpdir):
     )
     output = result.stdout + result.stderr
     assert result.returncode == 1
-    assert "ParameterTable is missing required column(s): estimate" in output
+    assert "Parameter table is missing required column(s): estimate" in output
     assert "Traceback" not in output
 
     # empty condition IDs are reported without a traceback
@@ -1775,7 +1786,7 @@ def test_petablint_v2(tmpdir):
     output = result.stdout + result.stderr
     assert result.returncode == 1
     assert (
-        f"ConditionTable has 1 row(s) with empty {CONDITION_ID}. File:"
+        f"Condition table has 1 row(s) with empty {CONDITION_ID}. File:"
         in output
     )
     assert "Traceback" not in output

@@ -383,7 +383,8 @@ def test_hybridization_table_missing_required_columns():
     )
     for column in df.columns:
         with pytest.raises(
-            MissingColumnsError, match=f"column.*: {column}\\.$"
+            MissingColumnsError,
+            match=f"^Hybridization table is missing .*: {column}\\.$",
         ):
             HybridizationTable.from_df(df.drop(columns=column))
 

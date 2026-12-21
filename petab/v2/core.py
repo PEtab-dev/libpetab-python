@@ -151,7 +151,8 @@ class TableError(ValueError):
 class MissingColumnsError(TableError):
     """A PEtab table lacks required columns.
 
-    :param table: The table type, e.g., ``"ParameterTable"``.
+    :param table: The table name, e.g., ``"parameter"`` or
+        ``"ParameterTable"``. Stored as the former.
     :param missing_columns: The missing columns.
     :param file: The table file, if any.
     :param columns: The columns present in the table, used to point out
@@ -165,11 +166,11 @@ class MissingColumnsError(TableError):
         file: str | None = None,
         columns: list[str] | None = None,
     ):
-        self.table = table
+        self.table = table = _table_label(table)
         self.missing_columns = missing_columns
         self.file = file
         msg = (
-            f"{table} is missing required column(s): "
+            f"{table.capitalize()} table is missing required column(s): "
             f"{', '.join(missing_columns)}."
         )
         if near := [
@@ -245,6 +246,11 @@ def _reset_index(df: pd.DataFrame) -> pd.DataFrame:
     return df.reset_index(drop=all(name is None for name in df.index.names))
 
 
+def _table_label(table_name: str) -> str:
+    """Table name for messages: ``"ParameterTable"`` → ``"parameter"``."""
+    return table_name.removesuffix("Table").lower()
+
+
 def _prepare_table_df(
     df: pd.DataFrame | None,
     table_name: str,
@@ -260,7 +266,7 @@ def _prepare_table_df(
     and empty IDs.
 
     :param df: The table.
-    :param table_name: The table name for the error message.
+    :param table_name: The table class name, e.g., ``"ParameterTable"``.
     :param required_columns: The required columns.
     :param id_column: The ID column by which rows are grouped into
         elements. Empty values are rejected here, because grouping would
@@ -290,7 +296,8 @@ def _prepare_table_df(
             rows = df[empty].to_string(index=False, max_rows=10)
             file_msg = f" File: {file}" if file is not None else ""
             raise EmptyIdError(
-                f"{table_name} has {empty.sum()} row(s) with empty "
+                f"{_table_label(table_name).capitalize()} table has "
+                f"{empty.sum()} row(s) with empty "
                 f"{id_column}.{file_msg}\n{rows}"
             )
     return df
@@ -1033,12 +1040,12 @@ class ExperimentTable(BaseTable[Experiment]):
         """Create an ExperimentTable from a DataFrame."""
         if "condition_ids" in df.columns:
             raise TableError(
-                "ExperimentTable must not contain a column named "
+                "Experiment table must not contain a column named "
                 "'condition_ids'."
             )
         if non_str := [c for c in df.columns if not isinstance(c, str)]:
             raise TableError(
-                f"ExperimentTable column names must be strings: {non_str}"
+                f"Experiment table column names must be strings: {non_str}"
             )
         # experiment ID -> time -> rows, in order of first occurrence
         rows_by_id: dict[str, dict] = {}
