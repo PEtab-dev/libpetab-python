@@ -633,9 +633,10 @@ def test_lint_problem_composite_problem_raises():
         "../../doc/example/example_Fujita/Fujita.yaml",
     )
     problem = petab.Problem.from_yaml(fujita_yaml)
-    composite_problem = petab.CompositeProblem(
-        parameter_df=problem.parameter_df, problems=[problem, problem]
-    )
+    with pytest.deprecated_call():
+        composite_problem = petab.CompositeProblem(
+            parameter_df=problem.parameter_df, problems=[problem, problem]
+        )
 
     with pytest.raises(NotImplementedError, match="multiple models"):
         lint.lint_problem(composite_problem)

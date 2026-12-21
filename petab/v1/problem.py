@@ -288,9 +288,9 @@ class Problem:
         if yaml.is_composite_problem(yaml_config):
             raise ValueError(
                 "petab.v1.Problem.from_yaml() can only be used for "
-                "yaml files comprising a single model. "
-                "Consider using "
-                "petab.v1.CompositeProblem.from_yaml() instead."
+                "yaml files comprising a single model. Combine the models "
+                "into a single PEtab problem, or use PEtab v2, which "
+                "supports multiple models."
             )
 
         major_version = get_major_version(yaml_config)
