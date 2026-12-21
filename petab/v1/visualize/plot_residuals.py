@@ -92,7 +92,9 @@ def plot_residuals_vs_simulation(
     ]
 
     # compare to standard normal distribution
-    ks_result = stats.kstest(normal_residuals[RESIDUAL], stats.norm.cdf)
+    ks_result = stats.kstest(
+        normal_residuals[RESIDUAL].to_numpy(), stats.norm.cdf
+    )
 
     # plot the residuals plot
     axes[0].hlines(
@@ -194,8 +196,8 @@ def plot_goodness_of_fit(
     error = np.mean(np.power(residual_df["residual"], 2))
 
     slope, intercept, r_value, p_value, _std_err = stats.linregress(
-        simulations_df["simulation"],
-        petab_problem.measurement_df["measurement"],
+        simulations_df["simulation"].to_numpy(),
+        petab_problem.measurement_df["measurement"].to_numpy(),
     )  # x, y
 
     if ax is None:
