@@ -1582,21 +1582,30 @@ def get_valid_parameters_for_parameter_table(
         problem.model.get_valid_parameters_for_parameter_table()
     )
     resolve_model_id = _get_model_id_resolver(problem)
-    for override_id in _get_override_values(problem):
-        if override_id in invalid:
-            continue
-        if override_id not in model_parameter_ids and (
-            (model_id := resolve_model_id(override_id)) is not None
+
+    def is_disallowed_model_entity(id_: str) -> bool:
+        return id_ not in model_parameter_ids and (
+            (model_id := resolve_model_id(id_)) is not None
             and model_id not in model_parameter_ids
-        ):
+        )
+
+    for override_id in _get_override_values(problem):
+        if override_id in invalid or is_disallowed_model_entity(override_id):
             continue
         parameter_ids[override_id] = None
 
-    # Append parameter overrides from condition table
+    # Append parameter overrides from condition table, unless they are model
+    #  entities that must not be in the parameter table.
+    #  Condition targets are not excluded here: if they are model parameters,
+    #  CheckValidParameterInConditionOrParameterTable reports them as being
+    #  in both tables.
     for ct in problem.condition_tables:
         for p in ct.free_symbols:
-            if (str_p := str(p)) != TIME_SYMBOL:
-                parameter_ids[str_p] = None
+            if (str_p := str(p)) == TIME_SYMBOL or is_disallowed_model_entity(
+                str_p
+            ):
+                continue
+            parameter_ids[str_p] = None
 
     return set(parameter_ids.keys())
 

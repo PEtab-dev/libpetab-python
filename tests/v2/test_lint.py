@@ -329,6 +329,53 @@ def test_override_value_model_entity_in_parameter_table(override):
     assert "Extraneous parameter(s)" in error.message
 
 
+@pytest.mark.parametrize("target_value", ["A", "r"])
+def test_target_value_model_entity_in_parameter_table(target_value):
+    """Condition target values do not make model entities valid parameter
+    table entries."""
+    problem = _override_problem(1, k2=target_value)
+    problem.add_parameter(target_value, estimate=True, lb=0, ub=1)
+    assert target_value not in get_valid_parameters_for_parameter_table(
+        problem
+    )
+    error = CheckAllParametersPresentInParameterTable().run(problem)
+    assert error is not None
+    assert (
+        f"Extraneous parameter(s) in parameter table: {{'{target_value}'}}"
+        in error.message
+    )
+
+
+def test_target_value_condition_target_in_parameter_table():
+    """Condition targets in the parameter table are reported as such, also
+    if they are used in target values."""
+    problem = _override_problem(1, k2="k2 + 1")
+    problem.add_parameter("k2", estimate=True, lb=0, ub=1)
+    error = CheckValidParameterInConditionOrParameterTable().run(problem)
+    assert error is not None
+    assert (
+        "{'k2'} is present in both the condition table and the parameter "
+        "table" in error.message
+    )
+
+
+def test_target_value_valid():
+    """Model parameters and new parameters in the parameter table are valid
+    condition target values."""
+    for target_value in ("k", "p_new"):
+        problem = _override_problem(1, k2=target_value)
+        if target_value == "p_new":
+            problem.add_parameter("p_new", estimate=True, lb=0, ub=1)
+        assert target_value in get_valid_parameters_for_parameter_table(
+            problem
+        )
+        assert not [
+            issue
+            for issue in problem.validate()
+            if issue.level >= ValidationIssueSeverity.ERROR
+        ], target_value
+
+
 def test_override_value_valid():
     """Model parameters and new parameters in the parameter table are valid
     override values."""
@@ -372,6 +419,26 @@ def test_override_value_species_alias(clean_pysb_exports):
     error = check.run(problem)
     assert error is not None
     assert "Extraneous parameter(s)" in error.message
+
+
+def test_target_value_species_alias_in_parameter_table(clean_pysb_exports):
+    """Mapping-table aliases of species in condition target values are no
+    valid parameter table entries."""
+    pysb_model = pysb.Model("test_model", _export=False)
+    pysb_model.add_component(pysb.Monomer("A", _export=False))
+    pysb_model.add_component(pysb.Parameter("k", 1, _export=False))
+    problem = Problem()
+    problem.model = PySBModel(model=pysb_model, model_id="test_model")
+    problem.add_mapping("A_c", "A()")
+    problem.add_condition("c1", k="A_c")
+    problem.add_experiment("e1", 0, "c1")
+    problem.add_parameter("A_c", estimate=True, lb=0, ub=1)
+    assert "A_c" not in get_valid_parameters_for_parameter_table(problem)
+    error = CheckAllParametersPresentInParameterTable().run(problem)
+    assert error is not None
+    assert (
+        "Extraneous parameter(s) in parameter table: {'A_c'}" in error.message
+    )
 
 
 def test_time_in_condition_target_value_not_a_parameter():
