@@ -2,6 +2,7 @@ import os
 import shutil
 import subprocess
 from math import nan
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -580,9 +581,9 @@ def test_petablint_succeeds():
     subprocess.run(["petablint", "-v", yaml_file], check=True)  # noqa: S603,S607
 
 
-def test_petablint_composite_problem_fails(tmp_path):
-    """Check that petablint fails for composite problems, which it cannot
-    validate, instead of reporting success."""
+def _write_composite_problem(tmp_path) -> Path:
+    """Write a PEtab v1 problem with two models, based on the Fujita
+    example."""
     fujita_dir = os.path.join(
         os.path.dirname(__file__), "../../doc/example/example_Fujita"
     )
@@ -605,6 +606,13 @@ def test_petablint_composite_problem_fails(tmp_path):
     yaml_file = tmp_path / "problem.yaml"
     petab.yaml.write_yaml(yaml_config, yaml_file)
     assert petab.is_composite_problem(yaml_file)
+    return yaml_file
+
+
+def test_petablint_composite_problem_fails(tmp_path):
+    """Check that petablint fails for composite problems, which it cannot
+    validate, instead of reporting success."""
+    yaml_file = _write_composite_problem(tmp_path)
 
     result = subprocess.run(  # noqa: S603
         ["petablint", str(yaml_file)],  # noqa: S607
@@ -615,6 +623,22 @@ def test_petablint_composite_problem_fails(tmp_path):
     assert result.returncode == 1
     assert "multiple models" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_lint_problem_composite_problem_raises():
+    """Check that lint_problem raises a clear error for composite
+    problems."""
+    fujita_yaml = os.path.join(
+        os.path.dirname(__file__),
+        "../../doc/example/example_Fujita/Fujita.yaml",
+    )
+    problem = petab.Problem.from_yaml(fujita_yaml)
+    composite_problem = petab.CompositeProblem(
+        parameter_df=problem.parameter_df, problems=[problem, problem]
+    )
+
+    with pytest.raises(NotImplementedError, match="multiple models"):
+        lint.lint_problem(composite_problem)
 
 
 def test_assert_measurement_conditions_present_in_condition_table():

@@ -994,7 +994,21 @@ def lint_problem(problem: "petab.Problem") -> bool:
 
     Returns:
         ``True`` if errors occurred, ``False`` otherwise
+
+    Raises:
+        NotImplementedError: If ``problem`` is a
+            :class:`petab.v1.CompositeProblem`.
     """
+    from .composite_problem import CompositeProblem
+
+    if isinstance(problem, CompositeProblem):
+        # The PEtab v1 specification only partially defines problems with
+        #  multiple models.
+        raise NotImplementedError(
+            "Validation of PEtab v1 problems with multiple models is not "
+            "supported."
+        )
+
     # pylint: disable=too-many-statements
     errors_occurred = False
 
