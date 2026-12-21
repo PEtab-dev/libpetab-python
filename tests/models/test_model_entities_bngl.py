@@ -218,3 +218,35 @@ def test_bngl_parameters_in_lint():
         f"Extraneous parameter(s) in parameter table: {{{ids}}}"
         for ids in ("'e', 'g'", "'g', 'e'")
     )
+
+
+def test_bngl_species_aliases():
+    """Seed species can be aliased; other species are unknown without
+    network generation."""
+    from petab.v2 import Problem
+    from petab.v2.core import Observable
+    from petab.v2.lint import (
+        CheckMappingTable,
+        CheckModelEntityEligibility,
+        CheckValidConditionTargets,
+    )
+
+    problem = Problem()
+    problem.model = BnglModel(BNGL_MODEL, model_id="m")
+    problem.add_mapping("A_u", "@cyt::A(b,s~u)")
+    problem += Observable(id="obs1", formula="A_u", noise_formula="1")
+    problem.add_condition("c1", A_u=2)
+    assert problem.get_output_parameters() == []
+    for task in (
+        CheckMappingTable(),
+        CheckValidConditionTargets(),
+        CheckModelEntityEligibility(),
+    ):
+        assert task.run(problem) is None
+
+    problem.add_mapping("A_p", "@cyt::A(b,s~p)")
+    assert (
+        CheckMappingTable()
+        .run(problem)
+        .message.endswith(": `A_p` -> `@cyt::A(b,s~p)`.")
+    )
