@@ -2226,7 +2226,13 @@ class Problem:
         ids |= {c.id for c in self.conditions}
         ids |= {e.id for e in self.experiments}
         ids |= {m.petab_id for m in self.mappings}
-        ids |= {ch.target_id for c in self.conditions for ch in c.changes}
+        ids |= self._get_referenced_ids()
+        return ids
+
+    def _get_referenced_ids(self) -> set[str]:
+        """Get the condition targets and the IDs of all symbols in the
+        observable, condition and measurement tables."""
+        ids = {ch.target_id for c in self.conditions for ch in c.changes}
         expressions = chain(
             chain.from_iterable(
                 (
@@ -2747,9 +2753,15 @@ class Problem:
         """Split the problem into one single-model problem per model.
 
         Each part contains the model, its measurements, and the experiments,
-        conditions, observables, mappings and parameters these require.
+        conditions, observables and mappings these require.
         Mappings to entities of other models are dropped, all other mappings
         (e.g., to extension entities) are kept.
+        The parameter table of a part contains the parameters that are
+        condition targets or symbols in the observable, condition or
+        measurement tables of the part, or entities of its model (directly or
+        via the mapping table), also if they are not allowed in the parameter
+        table. With the SciML extension, it also contains the parameters
+        that are listed in the mapping table of the part.
         The parts share their models and table entries with this problem.
 
         See https://github.com/PEtab-dev/libpetab-python/issues/392.
@@ -2758,7 +2770,7 @@ class Problem:
         :raises ValueError: If model IDs are not unique, or if any
             measurement is not assigned to a model.
         """
-        from ..v2.lint import get_valid_parameters_for_parameter_table
+        from ..v2.lint import _get_model_id_resolver
 
         model_ids = {model.model_id for model in self.models}
         if len(model_ids) != len(self.models):
@@ -2828,14 +2840,22 @@ class Problem:
                 config=self.config,
             )
             sub_problem.validation_tasks = self.validation_tasks.copy()
-            # get_valid_parameters_for_parameter_table doesn't depend on the
-            #  parameter table, so we can use it before adding the parameters
-            valid_parameter_ids = get_valid_parameters_for_parameter_table(
-                sub_problem
-            )
+            # Keep the parameters that the part refers to, or that are
+            #  entities of its model, valid or not, so that invalid
+            #  entries are reported by the checks of the part.
+            referenced_ids = sub_problem._get_referenced_ids()
+            if self.extensions.sciml is not None:
+                # e.g., neural network parameters
+                referenced_ids |= {m.petab_id for m in sub_problem.mappings}
+            resolve_model_id = _get_model_id_resolver(sub_problem)
             sub_problem.parameter_tables = [
                 ParameterTable(
-                    [p for p in self.parameters if p.id in valid_parameter_ids]
+                    [
+                        p
+                        for p in self.parameters
+                        if p.id in referenced_ids
+                        or resolve_model_id(p.id) is not None
+                    ]
                 )
             ]
             sub_problems[model.model_id] = sub_problem
