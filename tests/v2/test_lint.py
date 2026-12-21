@@ -16,8 +16,90 @@ from petab.v2.lint import (
     get_required_parameters_for_parameter_table,
     get_valid_parameters_for_parameter_table,
 )
+from petab.v2.models.bngl_model import BnglModel, _locate_bng2
 from petab.v2.models.pysb_model import PySBModel
 from petab.v2.models.sbml_model import SbmlModel
+
+
+@pytest.mark.skipif(_locate_bng2() is None, reason="BNG2.pl not available")
+def test_check_model_bngl_read_error():
+    """BNG2.pl's error messages are reported by ``CheckModel``."""
+    problem = Problem()
+    problem.model = BnglModel(
+        "begin model\n"
+        "begin parameters\n k1 1\nend parameters\n"
+        "begin functions\n f() = undefined_symbol\nend functions\n"
+        "end model\n",
+        "m",
+    )
+
+    issue = CheckModel().run(problem)
+    assert issue.level == ValidationIssueSeverity.CRITICAL
+    assert issue.task == "CheckModel"
+    assert issue.message.startswith("Model `m`: BNG2.pl could not read")
+    assert "undefined_symbol" in issue.message
+
+    # Validation stops there, instead of failing in the next task that needs
+    #  the model.
+    assert problem.validate() == [issue]
+
+    problem.model = BnglModel(
+        "begin model\nbegin parameters\n k1 1\nend parameters\nend model\n",
+        "m",
+    )
+    assert CheckModel().run(problem) is None
+
+
+def test_check_model_bng_not_available(monkeypatch):
+    """A missing BioNetGen is reported by ``CheckModel``."""
+    from petab._models import bngl_model
+
+    monkeypatch.setattr(bngl_model, "_locate_bng2", lambda: None)
+    problem = Problem()
+    problem.model = BnglModel("begin model\nend model\n", "m")
+
+    issue = CheckModel().run(problem)
+    assert issue.level == ValidationIssueSeverity.CRITICAL
+    assert issue.message.startswith(
+        "Model `m`: BNGL models require BioNetGen. BNG2.pl was not found"
+    )
+    assert problem.validate() == [issue]
+    # unchanged public behavior
+    with pytest.raises(RuntimeError, match="BNG2.pl was not found"):
+        problem.model.is_valid()
+
+    # Perl missing
+    monkeypatch.setattr(bngl_model, "_locate_bng2", lambda: "BNG2.pl")
+    monkeypatch.setattr(bngl_model.shutil, "which", lambda cmd: None)
+    problem.model = BnglModel("begin model\nend model\n", "m")
+    issue = CheckModel().run(problem)
+    assert issue.level == ValidationIssueSeverity.CRITICAL
+    assert issue.message == (
+        "Model `m`: BNGL models require BioNetGen, which needs Perl."
+    )
+
+
+def test_check_model_bng_failure(monkeypatch):
+    """Other failures of BNG2.pl are not reported as model issues."""
+    from petab._models import bngl_model
+
+    def read_with_bng(text):
+        raise RuntimeError("BNG2.pl crashed")
+
+    monkeypatch.setattr(bngl_model, "_read_with_bng", read_with_bng)
+    problem = Problem()
+    problem.model = BnglModel("begin model\nend model\n", "m")
+
+    with pytest.raises(RuntimeError, match="BNG2.pl crashed"):
+        CheckModel().run(problem)
+    result = problem.validate()
+    assert len(result) == 1, result
+    assert result[0].level == ValidationIssueSeverity.CRITICAL
+    assert result[0].task is None
+    assert result[0].message.startswith(
+        "Validation task CheckModel (model `m`) failed with exception: "
+        "BNG2.pl crashed"
+    )
 
 
 def test_check_experiments():

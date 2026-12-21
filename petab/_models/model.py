@@ -134,6 +134,18 @@ class Model(abc.ABC):
         """
         ...
 
+    def _get_read_error(self) -> str | None:
+        """Get the error that prevents reading the model, if any.
+
+        For model types that are read lazily, e.g., via an external tool.
+        If there is such an error, most other methods raise.
+
+        :returns: The error message, or ``None`` if the model can be read.
+        :raises Exception: If reading fails for other reasons than the model
+            or the required tools, e.g., due to a bug.
+        """
+        return None
+
     @abc.abstractmethod
     def is_state_variable(self, id_: str) -> bool:
         """Check whether the given ID corresponds to a model state variable"""

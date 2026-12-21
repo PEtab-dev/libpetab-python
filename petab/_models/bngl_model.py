@@ -370,7 +370,9 @@ class BnglModel(Model):
         :raises BngError: If ``BNG2.pl`` cannot read the model.
         """
         if isinstance(result := self._bng_result, BngError):
-            raise result
+            # A new instance, since re-raising the cached one would extend
+            #  its traceback and change its context
+            raise BngError(str(result)) from None
         return result
 
     @functools.cached_property
@@ -441,6 +443,22 @@ class BnglModel(Model):
             return False
         return True
 
+    def _get_read_error(self) -> str | None:
+        """Get the error messages of ``BNG2.pl``, if it cannot read the model.
+
+        Also returns an error if ``BNG2.pl`` or Perl is not available.
+
+        :raises RuntimeError: If ``BNG2.pl`` fails for other reasons than an
+            invalid model.
+        """
+        try:
+            result = self._bng_result
+        except _BngNotAvailableError as e:
+            return str(e)
+        if isinstance(result, BngError):
+            return str(result)
+        return None
+
     def _iter_entities(
         self, ids: Iterable[str] | None = None
     ) -> Iterator[EntityInfo]:
@@ -494,6 +512,10 @@ def _number(expr: str) -> float | None:
 
 class BngError(ValueError):
     """``BNG2.pl`` could not read a BNGL model."""
+
+
+class _BngNotAvailableError(RuntimeError):
+    """``BNG2.pl`` or Perl is not available."""
 
 
 @dataclass(frozen=True)
@@ -582,12 +604,14 @@ def _read_with_bng(text: str) -> _BngModelInfo:
     """
     bng2 = _locate_bng2()
     if bng2 is None:
-        raise RuntimeError(
+        raise _BngNotAvailableError(
             "BNGL models require BioNetGen. BNG2.pl was not found via the "
             "BNGPATH environment variable or PATH."
         )
     if (perl := shutil.which("perl")) is None:
-        raise RuntimeError("BNGL models require BioNetGen, which needs Perl.")
+        raise _BngNotAvailableError(
+            "BNGL models require BioNetGen, which needs Perl."
+        )
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         (tmp / "model.bngl").write_text(text, encoding="utf-8")

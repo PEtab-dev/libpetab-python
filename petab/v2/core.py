@@ -2585,6 +2585,7 @@ class Problem:
             ValidationIssue,
             ValidationIssueSeverity,
             ValidationResultList,
+            _CheckModelReadable,
         )
 
         validation_results = ValidationResultList()
@@ -2606,6 +2607,16 @@ class Problem:
                     f"{extensions_without_support}",
                 )
             )
+
+        # Most tasks, and splitting multi-model problems, need to read the
+        #  models. So unreadable models are reported first, and stop
+        #  validation, even if `CheckModel` is not requested.
+        for model in self.models:
+            validation_results.extend(
+                self._run_validation_tasks([_CheckModelReadable(model)])
+            )
+        if validation_results.has_errors():
+            return validation_results
 
         validation_tasks = validation_tasks or self.validation_tasks
         if len(self.models) > 1:
