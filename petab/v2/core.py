@@ -44,7 +44,13 @@ from pydantic import (
 )
 from pydantic.fields import FieldInfo
 
-from .._utils import READ_CSV_NA_KWARGS_V2, _generate_path
+from .._exceptions import DuplicateColumnsError, TableError
+from .._utils import (
+    READ_CSV_NA_KWARGS_V2,
+    _duplicates,
+    _generate_path,
+    _read_tsv,
+)
 from ..v1 import (
     validate_yaml_syntax,
     yaml,
@@ -67,6 +73,7 @@ __all__ = [
     "Change",
     "Condition",
     "ConditionTable",
+    "DuplicateColumnsError",
     "EmptyIdError",
     "Experiment",
     "ExperimentPeriod",
@@ -142,10 +149,6 @@ def _sympify_cached(v, info: ValidationInfo) -> sp.Basic:
     except TypeError:
         # unhashable
         return sympify_petab(v)
-
-
-class TableError(ValueError):
-    """A PEtab table is invalid and cannot be loaded."""
 
 
 class MissingColumnsError(TableError):
@@ -245,6 +248,28 @@ def _reset_index(df: pd.DataFrame) -> pd.DataFrame:
     return df.reset_index(drop=all(name is None for name in df.index.names))
 
 
+def _read_table_tsv(
+    file_path: str | Path | AnyUrl,
+    table_name: str,
+    base_path: str | Path | AnyUrl | None = None,
+) -> pd.DataFrame:
+    """Read a PEtab table from a TSV file.
+
+    :param table_name: The table class name, e.g., ``"ParameterTable"``.
+    :raises DuplicateColumnsError: If the header has duplicate column names.
+    """
+    return _read_tsv(
+        _generate_path(file_path, base_path),
+        _table_label(table_name),
+        **READ_CSV_NA_KWARGS_V2,
+    )
+
+
+def _table_label(table_name: str) -> str:
+    """Table name for messages: ``"ParameterTable"`` → ``"parameter"``."""
+    return table_name.removesuffix("Table").lower()
+
+
 def _prepare_table_df(
     df: pd.DataFrame | None,
     table_name: str,
@@ -256,8 +281,8 @@ def _prepare_table_df(
 ) -> pd.DataFrame | None:
     """Prepare a DataFrame for creating a PEtab table.
 
-    Moves named index levels to columns and checks for required columns
-    and empty IDs.
+    Moves named index levels to columns and checks for duplicate and
+    required columns and empty IDs.
 
     :param df: The table.
     :param table_name: The table name for the error message.
@@ -269,17 +294,26 @@ def _prepare_table_df(
     :param base_path: The base path of ``rel_path``.
     :return: The prepared DataFrame, or ``None`` if ``df`` is ``None`` or
         has neither rows nor columns, i.e., the table is empty.
+    :raises DuplicateColumnsError: If any column name occurs more than once,
+        including names of index levels.
     :raises MissingColumnsError: If any required column is missing.
     :raises EmptyIdError: If any row has an empty ID.
     """
     if df is None:
         return None
-    df = _reset_index(df)
-    if df.columns.empty and len(df) == 0:
-        return None
     file = (
         _generate_path(rel_path, base_path) if rel_path is not None else None
     )
+    if duplicates := _duplicates(
+        [name for name in df.index.names if name is not None]
+        + list(df.columns)
+    ):
+        raise DuplicateColumnsError(
+            _table_label(table_name), duplicates, file=file
+        )
+    df = _reset_index(df)
+    if df.columns.empty and len(df) == 0:
+        return None
     if missing := [c for c in required_columns if c not in df.columns]:
         raise MissingColumnsError(
             table_name, missing, file=file, columns=list(df.columns)
@@ -484,6 +518,8 @@ class BaseTable[T: BaseModel](BaseModel):
         :param kwargs: Passed to the constructor
             (e.g., ``rel_path``, ``base_path``).
         :return: The table.
+        :raises DuplicateColumnsError: If any column name occurs more than
+            once, including names of index levels.
         :raises MissingColumnsError: If any required column is missing.
         :raises EmptyIdError: If any row has an empty ID.
         """
@@ -557,12 +593,14 @@ class BaseTable[T: BaseModel](BaseModel):
     def from_tsv(
         cls, file_path: str | Path, base_path: str | Path | None = None
     ) -> BaseTable[T]:
-        """Create table from a TSV file."""
-        df = pd.read_csv(
-            _generate_path(file_path, base_path),
-            sep="\t",
-            **READ_CSV_NA_KWARGS_V2,
-        )
+        """Create table from a TSV file.
+
+        :raises DuplicateColumnsError: If any column name occurs more than
+            once.
+        :raises MissingColumnsError: If any required column is missing.
+        :raises EmptyIdError: If any row has an empty ID.
+        """
+        df = _read_table_tsv(file_path, cls.__name__, base_path)
         return cls.from_df(df, rel_path=file_path, base_path=base_path)
 
     def to_tsv(

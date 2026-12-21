@@ -4,7 +4,11 @@ from pathlib import Path
 
 import pandas as pd
 
-from .._utils import READ_CSV_FLOAT_KWARGS, READ_CSV_NA_KWARGS_V2
+from .._utils import (
+    READ_CSV_FLOAT_KWARGS,
+    READ_CSV_NA_KWARGS_V2,
+    _read_tsv,
+)
 
 __all__ = ["get_experiment_df", "write_experiment_df"]
 
@@ -23,9 +27,9 @@ def get_experiment_df(
     """
 
     if isinstance(experiments_file, str | Path):
-        experiments_file = pd.read_csv(
+        experiments_file = _read_tsv(
             experiments_file,
-            sep="\t",
+            "experiment",
             **READ_CSV_FLOAT_KWARGS,
             **READ_CSV_NA_KWARGS_V2,
         )
