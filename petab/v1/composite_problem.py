@@ -1,6 +1,7 @@
 """PEtab problems consisting of multiple models"""
 
 import os
+import warnings
 
 import pandas as pd
 
@@ -9,9 +10,20 @@ from .C import *
 
 __all__ = ["CompositeProblem"]
 
+_DEPRECATION_MESSAGE = (
+    "`petab.v1.CompositeProblem` is deprecated and will be removed in a "
+    "future version. Combine the problems into a single PEtab problem, or "
+    "use PEtab v2, which supports multiple models."
+)
+
 
 class CompositeProblem:
     """Representation of a PEtab problem consisting of multiple models
+
+    .. deprecated:: 0.12.0
+       PEtab v1 problems with multiple models are not supported by libpetab
+       (e.g., they can't be validated). Combine them into a single PEtab
+       problem, or use PEtab v2, which supports multiple models.
 
     Attributes:
         problems:
@@ -33,6 +45,15 @@ class CompositeProblem:
             problems:
                 see CompositeProblem.problems
         """
+        warnings.warn(_DEPRECATION_MESSAGE, DeprecationWarning, stacklevel=2)
+        self._init(parameter_df=parameter_df, problems=problems)
+
+    def _init(
+        self,
+        parameter_df: pd.DataFrame | None,
+        problems: list[problem.Problem] | None,
+    ):
+        """Initialize without the deprecation warning."""
         self.problems: list[problem.Problem] = problems
         self.parameter_df: pd.DataFrame = parameter_df
 
@@ -46,6 +67,9 @@ class CompositeProblem:
         Arguments:
             yaml_config: PEtab configuration as dictionary or YAML file name
         """
+        # warn here, so that the warning is attributed to the caller
+        warnings.warn(_DEPRECATION_MESSAGE, DeprecationWarning, stacklevel=2)
+
         if isinstance(yaml_config, str):
             path_prefix = os.path.dirname(yaml_config)
             yaml_config = yaml.load_yaml(yaml_config)
@@ -83,4 +107,7 @@ class CompositeProblem:
             )
             problems.append(cur_problem)
 
-        return CompositeProblem(parameter_df=parameter_df, problems=problems)
+        # avoid a second deprecation warning from __init__
+        composite_problem = CompositeProblem.__new__(CompositeProblem)
+        composite_problem._init(parameter_df=parameter_df, problems=problems)
+        return composite_problem
