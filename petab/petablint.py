@@ -122,16 +122,19 @@ def main():
     match get_major_version(yaml_config):
         case 1:
             if petab.is_composite_problem(yaml_config):
-                # Only check that the referenced files are readable.
-                # TODO: further checking:
-                #  https://github.com/ICB-DCM/PEtab/issues/191
-                #  petab.CompositeProblem.from_yaml(args.yaml_file_name)
+                # The PEtab v1 specification only partially defines problems
+                #  with multiple models, and libpetab doesn't validate them.
+                #  Only check that the referenced files are readable.
                 try:
                     validate_yaml_semantics(yaml_config, path_prefix=base_path)
                 except AssertionError as e:
                     logger.error(e)
                     sys.exit(1)
-                return
+                logger.error(
+                    "Validation of PEtab v1 problems with multiple models "
+                    "(multiple entries in `problems`) is not supported."
+                )
+                sys.exit(1)
 
             # Loading the problem also checks that the referenced files
             #  are readable, so `validate_yaml_semantics` isn't needed.
