@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 from pandas.api.types import is_string_dtype
 
-from .._utils import READ_CSV_FLOAT_KWARGS, READ_CSV_NA_KWARGS_V1
+from .._utils import READ_CSV_FLOAT_KWARGS, READ_CSV_NA_KWARGS_V1, _read_tsv
 from . import yaml
 from .C import *
 
@@ -52,9 +52,9 @@ def get_simulation_df(simulation_file: str | Path) -> pd.DataFrame:
     Returns:
         Simulation DataFrame
     """
-    return pd.read_csv(
+    return _read_tsv(
         simulation_file,
-        sep="\t",
+        "simulation",
         index_col=None,
         **READ_CSV_FLOAT_KWARGS,
         **READ_CSV_NA_KWARGS_V1,
@@ -94,9 +94,9 @@ def get_visualization_df(
 
     try:
         types = {PLOT_NAME: str}
-        vis_spec = pd.read_csv(
+        vis_spec = _read_tsv(
             visualization_file,
-            sep="\t",
+            "visualization",
             index_col=None,
             converters=types,
             **READ_CSV_FLOAT_KWARGS,

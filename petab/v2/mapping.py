@@ -4,7 +4,11 @@ from pathlib import Path
 
 import pandas as pd
 
-from .._utils import READ_CSV_FLOAT_KWARGS, READ_CSV_NA_KWARGS_V2
+from .._utils import (
+    READ_CSV_FLOAT_KWARGS,
+    READ_CSV_NA_KWARGS_V2,
+    _read_tsv,
+)
 from ..v1 import lint
 from ..v1.models import Model
 from .C import *
@@ -33,9 +37,9 @@ def get_mapping_df(
         return mapping_file
 
     if isinstance(mapping_file, str | Path):
-        mapping_file = pd.read_csv(
+        mapping_file = _read_tsv(
             mapping_file,
-            sep="\t",
+            "mapping",
             **READ_CSV_FLOAT_KWARGS,
             **READ_CSV_NA_KWARGS_V2,
         )

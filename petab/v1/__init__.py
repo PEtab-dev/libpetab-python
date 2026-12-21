@@ -3,6 +3,7 @@
 Contains all functionality related to handling PEtab 1.0 problems.
 """
 
+from .._exceptions import DuplicateColumnsError  # noqa: F401
 from ..version import __version__  # noqa: F401
 from . import models  # noqa: F401
 from .C import *

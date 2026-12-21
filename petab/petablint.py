@@ -142,6 +142,10 @@ def main():
                 problem = petab.Problem.from_yaml(
                     yaml_config, base_path=base_path
                 )
+            except petab.DuplicateColumnsError as e:
+                # names the table; no need to re-read the files
+                logger.error(str(e))
+                sys.exit(1)
             except (OSError, ValueError, NotImplementedError) as e:
                 logger.debug("Traceback:", exc_info=True)
                 logger.error(f"Failed to load PEtab problem: {e}")

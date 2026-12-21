@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .._utils import READ_CSV_FLOAT_KWARGS, READ_CSV_NA_KWARGS_V1
+from .._utils import READ_CSV_FLOAT_KWARGS, READ_CSV_NA_KWARGS_V1, _read_tsv
 from . import core, lint
 from .C import *
 
@@ -32,9 +32,9 @@ def get_condition_df(
         return condition_file
 
     if isinstance(condition_file, str | Path):
-        condition_file = pd.read_csv(
+        condition_file = _read_tsv(
             condition_file,
-            sep="\t",
+            "condition",
             **READ_CSV_FLOAT_KWARGS,
             **READ_CSV_NA_KWARGS_V1,
         )
